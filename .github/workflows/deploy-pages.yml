@@ -1,0 +1,231 @@
+# Публикация игры на GitHub Pages.
+#
+# Сайт собирается из ветки pages-site:
+#   /                 — основная версия (из main)
+#   /preview/pr-N/    — тестовая версия каждого открытого Pull Request
+#
+# Когда запускается:
+# - push в main          → собрать main, положить в корень сайта, поставить тег release-N.
+# - ручной запуск        → можно указать тег/коммит, чтобы опубликовать старую версию (быстрый откат).
+# - после «PR preview»   → положить/убрать тестовую версию PR в /preview/pr-N/ и написать ссылку в PR.
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Тег, ветка или коммит для публикации (пусто = main). Например: release-3"
+        required: false
+        default: ""
+  workflow_run:
+    workflows: ["PR preview"]
+    types: [completed]
+
+permissions:
+  contents: write        # ветка pages-site и тег release-N
+  pages: write
+  id-token: write
+  actions: read          # скачать сборку превью из запуска «PR preview»
+  pull-requests: write   # написать ссылку на превью в PR
+  issues: write
+
+# Публикации из main идут строго по очереди: иначе две почти одновременные сборки
+# считают один и тот же номер release-N (так было с release-12). Остальные запуски не ждут.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'deploy-main' || format('deploy-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: "4.7.1"
+  GODOT_RELEASE: "stable"
+
+jobs:
+  build:
+    # Сборка основной версии (для превью сборка уже сделана в «PR preview»).
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.ver.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Setup Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: ${{ env.GODOT_VERSION }}
+          release: ${{ env.GODOT_RELEASE }}
+
+      - name: Version number
+        id: ver
+        run: |
+          # Следующий номер release-N = самый большой существующий + 1.
+          LAST=$(git ls-remote --tags origin 'release-*' | sed -n 's|.*refs/tags/release-\([0-9]*\)$|\1|p' | sort -n | tail -1)
+          N=$(( ${LAST:-0} + 1 ))
+          echo "release=release-$N" >> "$GITHUB_OUTPUT"
+          V="${{ inputs.ref }}"
+          [ -z "$V" ] && V="release-$N"
+          SHA=$(git rev-parse --short HEAD)
+          # В старых версиях (до release-4) файла нет — тогда просто пропускаем.
+          if [ -f scripts/build_info.gd ]; then
+            sed -i "s/const VERSION := \"dev\"/const VERSION := \"$V ($SHA)\"/" scripts/build_info.gd
+            grep -q "$SHA" scripts/build_info.gd
+          fi
+
+      - name: Export Web
+        run: |
+          godot --headless --import || true
+          mkdir -p build/web
+          godot --headless --export-release "Web" build/web/index.html
+          test -f build/web/index.pck
+
+      - name: Cache busting
+        # Метки версии на файлах игры + проверка свежести самой страницы (см. .github/scripts/cache_bust.py).
+        run: python3 .github/scripts/cache_bust.py build/web "$(git rev-parse --short HEAD)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-main
+          path: build/web
+          retention-days: 1
+
+  site:
+    # Собираем весь сайт в ветке pages-site: корень + превью.
+    needs: build
+    if: >-
+      always() &&
+      ((github.event_name != 'workflow_run' && needs.build.result == 'success') ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages-site
+      cancel-in-progress: false
+    outputs:
+      pr: ${{ steps.apply.outputs.pr }}
+      action: ${{ steps.apply.outputs.action }}
+      ok: ${{ steps.apply.outputs.ok }}
+    steps:
+      - name: Get current site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --depth 1 --branch pages-site "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" site \
+            || { mkdir -p site && git -C site init -q && git -C site checkout -q -b pages-site; }
+          git -C site remote get-url origin >/dev/null 2>&1 \
+            || git -C site remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+
+      - name: Download main build
+        if: github.event_name != 'workflow_run'
+        uses: actions/download-artifact@v4
+        with:
+          name: site-main
+          path: incoming/main
+
+      - name: Download PR preview build
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v4
+        with:
+          name: preview
+          path: incoming/preview
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Update site
+        id: apply
+        run: |
+          set -euo pipefail
+          cd site
+          if [ -d ../incoming/main ]; then
+            # Основная версия: заменяем всё, кроме папки с превью.
+            find . -mindepth 1 -maxdepth 1 ! -name .git ! -name preview -exec rm -rf {} +
+            cp -r ../incoming/main/. .
+            MSG="main: ${{ github.sha }}"
+          else
+            PR=$(sed -n 's/^pr=\([0-9]\{1,6\}\)$/\1/p' ../incoming/preview/meta.txt)
+            ACTION=$(sed -n 's/^action=\(build\|remove\)$/\1/p' ../incoming/preview/meta.txt)
+            if [ -z "$PR" ] || [ -z "$ACTION" ]; then echo "Неверный meta.txt"; exit 1; fi
+            rm -rf "preview/pr-$PR"
+            if [ "$ACTION" = build ]; then
+              mkdir -p "preview/pr-$PR"
+              cp -r ../incoming/preview/web/. "preview/pr-$PR/"
+            fi
+            echo "pr=$PR" >> "$GITHUB_OUTPUT"
+            echo "action=$ACTION" >> "$GITHUB_OUTPUT"
+            MSG="preview pr-$PR: $ACTION"
+          fi
+          if [ ! -f index.html ]; then
+            # Без основной версии публиковать нельзя — иначе сайт останется с одними превью.
+            echo "::warning::В ветке pages-site ещё нет основной версии. Сначала опубликуй main (Actions → Deploy to GitHub Pages → Run workflow)."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+          touch .nojekyll
+          # Храним только последнее состояние сайта (без истории), чтобы репозиторий не разрастался.
+          git checkout -q --orphan next
+          git add -A
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -q -m "$MSG"
+          git push -q -f origin next:pages-site
+          rm -rf .git
+
+      - uses: actions/configure-pages@v5
+        if: steps.apply.outputs.ok == 'true'
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.apply.outputs.ok == 'true'
+        with:
+          path: site
+
+  deploy:
+    needs: site
+    if: always() && needs.site.result == 'success' && needs.site.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Link in PR
+        if: needs.site.outputs.action == 'build'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.site.outputs.pr }}
+          URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          LINK="${URL%/}/preview/pr-$PR/"
+          MARK="<!-- polygon-preview -->"
+          BODY="$MARK
+          🎮 **Тестовая версия этого PR:** $LINK
+
+          Обновляется автоматически после каждого изменения в PR (2–4 минуты). Основная версия игры не меняется, пока PR не влит.
+          Номер версии виден в левом нижнем углу игры."
+          ID=$(gh api "repos/${{ github.repository }}/issues/$PR/comments?per_page=100" --jq "[.[] | select(.body | startswith(\"$MARK\"))][0].id // empty")
+          if [ -n "$ID" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$ID" -f body="$BODY" >/dev/null
+          else
+            gh api "repos/${{ github.repository }}/issues/$PR/comments" -f body="$BODY" >/dev/null
+          fi
+          echo "$LINK"
+
+  tag:
+    # Отмечаем каждую опубликованную версию из main тегом release-N — к нему можно откатиться.
+    needs: [build, deploy]
+    if: github.event_name == 'push' && needs.deploy.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create release tag
+        run: |
+          TAG="${{ needs.build.outputs.release }}"
+          # Подстраховка: если номер уже занят, берём следующий свободный.
+          while git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; do
+            TAG="release-$(( ${TAG#release-} + 1 ))"
+          done
+          git tag "$TAG" "${{ github.sha }}"
+          git push origin "$TAG"
+          echo "tag $TAG"
