@@ -1,10 +1,11 @@
-// Three.js: модель персонажа (.glb), анимации и щит на левой руке.
+// Three.js: модель персонажа (.glb), анимации по таблице CONFIG.player.animations и меч в руке.
 
 import * as THREE from 'three';
 
 export class CharacterView {
   /** gltf — результат GLTFLoader, cfg — CONFIG.player */
   constructor(gltf, cfg) {
+    this.cfg = cfg;
     this.root = new THREE.Group();          // поворот и положение персонажа
     this.model = gltf.scene;
     this.model.scale.setScalar(cfg.scale);
@@ -16,24 +17,35 @@ export class CharacterView {
       n.material = toLambert(n.material);
     });
 
-    // Анимации: в .glb имена бывают с суффиксом -loop (Idle-loop) — убираем его.
+    // Анимации: «что делает герой» → клип из файла. Один клип может стоять у нескольких
+    // действий (attack1..3) — тогда у каждого своя копия, чтобы плавные переходы не ломались.
+    const clips = new Map(gltf.animations.map((c) => [c.name, c]));
     this.mixer = new THREE.AnimationMixer(this.model);
     this.actions = {};
-    for (const clip of gltf.animations) {
-      const name = clip.name.replace(/-loop$/, '');
+    const missing = [];
+    const used = new Set();
+    for (const [name, a] of Object.entries(cfg.animations)) {
+      let clip = clips.get(a.clip);
+      if (!clip) { missing.push(a.clip); continue; }
+      if (used.has(clip)) clip = clip.clone();
+      used.add(clip);
       const action = this.mixer.clipAction(clip);
-      if (!['Idle', 'Walk', 'Run'].includes(name)) {
+      if (a.loop === false) {
         action.setLoop(THREE.LoopOnce);
         action.clampWhenFinished = true;
       }
       this.actions[name] = action;
     }
+    if (missing.length) {
+      console.warn('Нет анимаций в модели:', missing.join(', '),
+        '\nЕсть:', [...clips.keys()].join(', '));
+    }
     this.current = null;
 
-    if (cfg.shield) attachShield(this.model);
+    this.sword = attachSword(this.model, cfg.sword);
   }
 
-  /** Длины анимаций, с — нужны логике, чтобы знать, когда кончается удар. */
+  /** Длины анимаций по действиям, с — нужны логике (когда кончается удар, кувырок…). */
   animLengths() {
     const out = {};
     for (const [n, a] of Object.entries(this.actions)) out[n] = a.getClip().duration;
@@ -44,11 +56,14 @@ export class CharacterView {
   sync(logic, dt) {
     this.root.position.set(logic.pos.x, logic.pos.y, logic.pos.z);
     this.root.rotation.y = logic.facing;
+    if (this.sword) this.sword.visible = logic.armed;
+
     const { name, speed, restart } = logic.anim;
-    const next = this.actions[name];
+    const next = this.actions[name] ?? this.actions.idle;
     if (next && (next !== this.current || restart)) {
+      const fade = logic.state === 'attack' || logic.state === 'roll' ? 0.08 : 0.18;
       next.reset().play();
-      if (this.current && this.current !== next) next.crossFadeFrom(this.current, restart ? 0.06 : 0.15, false);
+      if (this.current && this.current !== next) next.crossFadeFrom(this.current, fade, false);
       this.current = next;
     }
     if (this.current) this.current.timeScale = speed;
@@ -66,52 +81,50 @@ function toLambert(m) {
   return out;
 }
 
-// ---------- Щит ----------
-
-const SHIELD = {
-  bone: 'LeftHand',
-  radius: 0.3,
-  forward: 0.12,  // насколько щит впереди кисти, м
-  wood: '#6b4a2e',
-  metal: '#8d9099',
-};
+// ---------- Меч ----------
 
 /**
- * Круглый щит из примитивов на левой кисти. Ставится по позе покоя (T-поза) лицом вперёд:
- * когда рука опускается, он остаётся повернут вперёд.
+ * Простой меч из примитивов в правой руке. Направление и сдвиг относительно кости — sword.offset /
+ * sword.rotationDeg в конфиге (у разных моделей кости повёрнуты по-разному).
  */
-function attachShield(model) {
+function attachSword(model, cfg) {
+  if (!cfg) return null;
   let bone = null;
-  model.traverse((n) => { if (n.isBone && n.name === SHIELD.bone) bone = n; });
-  if (!bone) return;
-  const shield = buildShield();
-
+  model.traverse((n) => { if (!bone && n.isBone && cfg.bone.test(n.name)) bone = n; });
+  if (!bone) {
+    console.warn('Не найдена кость для меча');
+    return null;
+  }
+  const L = cfg.length ?? 0.9;
+  const steel = new THREE.MeshLambertMaterial({ color: '#c9ced6' });
+  const dark = new THREE.MeshLambertMaterial({ color: '#4a3526' });
+  const gold = new THREE.MeshLambertMaterial({ color: '#b08d3c' });
+  const sword = new THREE.Group();
+  sword.name = 'Sword';
+  const parts = [
+    [new THREE.BoxGeometry(0.05, L * 0.72, 0.012), steel, L * 0.36 + 0.1], // клинок
+    [new THREE.BoxGeometry(0.2, 0.03, 0.04), gold, 0.1],                    // гарда
+    [new THREE.CylinderGeometry(0.018, 0.018, 0.16, 8), dark, 0],           // рукоять
+    [new THREE.SphereGeometry(0.028, 8, 6), gold, -0.09],                   // навершие
+  ];
+  for (const [geo, mat, y] of parts) {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.y = y;
+    m.castShadow = true;
+    sword.add(m);
+  }
+  // Размеры в метрах мира — компенсируем масштаб скелета.
   model.updateMatrixWorld(true);
-  const toModel = new THREE.Matrix4().copy(model.matrixWorld).invert();
-  const boneInModel = new THREE.Matrix4().multiplyMatrices(toModel, bone.matrixWorld);
-  const handPos = new THREE.Vector3().setFromMatrixPosition(boneInModel);
-
-  // В координатах модели: вперёд +Z, вверх +Y, влево +X. Ось диска (Y щита) — вперёд.
-  const want = new THREE.Matrix4().makeBasis(
-    new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0),
-  );
-  want.setPosition(handPos.x, handPos.y, handPos.z + SHIELD.forward / model.scale.x);
-  const local = new THREE.Matrix4().copy(boneInModel).invert().multiply(want);
-  local.decompose(shield.position, shield.quaternion, shield.scale);
-  shield.scale.multiplyScalar(1 / model.scale.x); // размеры щита — в метрах мира
-  bone.add(shield);
-}
-
-function buildShield() {
-  const g = new THREE.Group();
-  g.name = 'Shield';
-  const wood = new THREE.MeshLambertMaterial({ color: SHIELD.wood });
-  const metal = new THREE.MeshLambertMaterial({ color: SHIELD.metal });
-  const r = SHIELD.radius;
-  const disc = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.05, 20), wood);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(r - 0.008, 0.022, 6, 24).rotateX(Math.PI / 2), metal);
-  const boss = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), metal);
-  boss.position.y = 0.025;
-  for (const m of [disc, rim, boss]) { m.castShadow = true; g.add(m); }
-  return g;
+  const s = new THREE.Vector3();
+  bone.matrixWorld.decompose(new THREE.Vector3(), new THREE.Quaternion(), s);
+  const holder = new THREE.Group();
+  holder.scale.setScalar(1 / s.x);
+  const [ox, oy, oz] = cfg.offset ?? [0, 0, 0];
+  const [rx, ry, rz] = (cfg.rotationDeg ?? [0, 0, 0]).map((d) => (d * Math.PI) / 180);
+  holder.position.set(ox, oy, oz).multiplyScalar(1 / s.x);
+  holder.rotation.set(rx, ry, rz);
+  holder.add(sword);
+  bone.add(holder);
+  sword.visible = false;
+  return holder;
 }

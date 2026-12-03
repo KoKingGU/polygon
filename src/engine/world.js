@@ -124,11 +124,12 @@ export function followFloor(floor, target) {
 // ---------- Объекты карты ----------
 
 /**
- * Создаёт объекты из level.objects. Возвращает список прямоугольников для столкновений.
- * Поддерживаемые типы — см. README («Как добавить объект»).
+ * Создаёт объекты из level.objects. Возвращает { boxes — прямоугольники для столкновений,
+ * enemies — враги (манекены) }. Поддерживаемые типы — см. README («Как добавить объект»).
  */
 export async function buildObjects(group, list, loader, makeBox) {
   const boxes = [];
+  const enemies = [];
   const models = new Map();
   for (const o of list) {
     const [x, y, z] = o.pos ?? [0, 0, 0];
@@ -146,6 +147,11 @@ export async function buildObjects(group, list, loader, makeBox) {
         const swap = Math.round(Math.abs(o.rotY ?? 0) / 90) % 2 === 1;
         boxes.push(makeBox(x, z, swap ? d : w, swap ? w : d));
       }
+    } else if (o.type === 'dummy') {
+      node = buildDummy(o.color);
+      node.position.set(x, y, z);
+      boxes.push(makeBox(x, z, 0.5, 0.5));
+      enemies.push({ x, z, radius: 0.3, node, hitT: 99 });
     } else if (o.type === 'model') {
       if (!models.has(o.src)) models.set(o.src, loader.loadAsync(o.src));
       const gltf = await models.get(o.src);
@@ -162,5 +168,53 @@ export async function buildObjects(group, list, loader, makeBox) {
     node.traverse((n) => { if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; } });
     group.add(node);
   }
-  return boxes;
+  return { boxes, enemies };
+}
+
+// ---------- Манекен ----------
+
+/** Тренировочный манекен: столб, соломенное тело, голова. Качается и краснеет от удара. */
+function buildDummy(color = '#c9a25e') {
+  const g = new THREE.Group();
+  const wood = new THREE.MeshLambertMaterial({ color: '#5b412a' });
+  const straw = new THREE.MeshLambertMaterial({ color });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.4, 0.12, 12), wood);
+  base.position.y = 0.06;
+  const pivot = new THREE.Group(); // качается вокруг основания
+  pivot.position.y = 0.12;
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.5, 8), wood);
+  pole.position.y = 0.75;
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.2, 0.75, 10), straw);
+  body.position.y = 1.15;
+  const arms = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.0, 6).rotateZ(Math.PI / 2), wood);
+  arms.position.y = 1.35;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 8), straw);
+  head.position.y = 1.7;
+  pivot.add(pole, body, arms, head);
+  g.add(base, pivot);
+  g.userData.pivot = pivot;
+  g.userData.straw = straw;
+  g.userData.color = new THREE.Color(color);
+  return g;
+}
+
+/** Удар по манекену: запоминаем, откуда били, чтобы качнуть его от героя. */
+export function hitDummy(enemy, fromX, fromZ) {
+  enemy.hitT = 0;
+  const dx = enemy.x - fromX, dz = enemy.z - fromZ;
+  const d = Math.hypot(dx, dz) || 1;
+  enemy.hitDir = [dx / d, dz / d];
+}
+
+export function updateDummies(enemies, dt) {
+  const red = new THREE.Color('#e04a3a');
+  for (const e of enemies) {
+    e.hitT += dt;
+    const { pivot, straw, color } = e.node.userData;
+    const t = e.hitT;
+    const tilt = t < 1.2 ? 0.35 * Math.exp(-t * 4) * Math.cos(t * 16) : 0; // затухающее покачивание
+    const [hx, hz] = e.hitDir ?? [0, 0];
+    pivot.rotation.set(hz * tilt, 0, -hx * tilt); // наклон от героя (в локальных осях манекена без поворота)
+    straw.color.copy(color).lerp(red, Math.max(0, 1 - t * 4));
+  }
 }

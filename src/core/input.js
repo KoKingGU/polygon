@@ -7,8 +7,11 @@ const BINDINGS = {
   back: ['KeyS', 'ArrowDown'],
   left: ['KeyA', 'ArrowLeft'],
   right: ['KeyD', 'ArrowRight'],
-  walk: ['ShiftLeft', 'ShiftRight'],
-  attack: ['KeyJ', 'Mouse0'],
+  sprint: ['ShiftLeft', 'ShiftRight'],
+  crouch: ['KeyC'],          // переключатель: нажал — сел, ещё раз — встал
+  roll: ['Space'],
+  attack: ['Mouse0', 'KeyJ'],
+  die: ['KeyK'],             // для проверки анимации смерти
   debug: ['F3'],
 };
 

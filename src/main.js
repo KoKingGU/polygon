@@ -7,7 +7,9 @@ import { CONFIG } from './config.js';
 import { Input } from './core/input.js';
 import { makeBox } from './core/collision.js';
 import { PlayerLogic } from './core/player_logic.js';
-import { createRenderer, createScene, buildObjects, followFloor, followSun } from './engine/world.js';
+import {
+  createRenderer, createScene, buildObjects, followFloor, followSun, hitDummy, updateDummies,
+} from './engine/world.js';
 import { CharacterView } from './engine/character.js';
 import { CameraRig } from './engine/camera_rig.js';
 
@@ -30,7 +32,7 @@ async function start() {
   const { scene, sun, floor, objects } = createScene(level, CONFIG, quality);
   const loader = new GLTFLoader();
 
-  const [gltf, boxes] = await Promise.all([
+  const [gltf, { boxes, enemies }] = await Promise.all([
     loader.loadAsync(bust(CONFIG.player.model)),
     buildObjects(objects, level.objects ?? [], loader, makeBox),
   ]);
@@ -58,13 +60,18 @@ async function start() {
     const m = input.mouseDelta();
     rig.rotate(m.dx, m.dy, m.wheel);
 
-    player.update(dt, {
+    const { hits } = player.update(dt, {
       move: input.moveVector(),
       cameraYaw: rig.yaw,
-      walk: input.held('walk'),
+      sprint: input.held('sprint'),
+      crouchToggle: input.justPressed('crouch'),
+      roll: input.justPressed('roll'),
       attack: input.justPressed('attack'),
+      die: input.justPressed('die'),
       aimAtCamera: true,
-    }, boxes);
+    }, { boxes, enemies });
+    for (const e of hits) hitDummy(e, player.pos.x, player.pos.z);
+    updateDummies(enemies, dt);
     view.sync(player, dt);
 
     target.set(player.pos.x, player.pos.y, player.pos.z);

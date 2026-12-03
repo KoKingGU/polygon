@@ -1,11 +1,18 @@
-// Логика персонажа без движка: движение, поворот, комбо ударов, выбор анимации.
-// На вход — направление с клавиатуры и время кадра, на выход — положение, поворот
-// и какую анимацию играть. Движок только рисует то, что здесь посчитано.
+// Логика персонажа без движка. На вход — кнопки и время кадра, на выход — положение,
+// поворот и какую анимацию играть (имена из CONFIG.player.animations: idle, jog, roll…).
+// Движок только рисует то, что здесь посчитано.
+//
+// Состояния:
+//   move   — стоит / бег / спринт / присед; в бою — стойка с мечом
+//   roll   — кувырок (пробел)
+//   attack — удары комбо (ЛКМ)
+//   dead   — смерть (K), потом возрождение на старте
 
 import { resolveCircle } from './collision.js';
 
 const moveToward = (from, to, step) =>
   Math.abs(to - from) <= step ? to : from + Math.sign(to - from) * step;
+const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 
 /** Поворот угла a к b по кратчайшему пути на долю t. */
 function lerpAngle(a, b, t) {
@@ -17,98 +24,236 @@ function lerpAngle(a, b, t) {
 
 export class PlayerLogic {
   /**
-   * @param cfg       CONFIG.player
-   * @param spawn     [x, y, z]
-   * @param animLengths { Attack1: 0.87, ... } — длины анимаций ударов, с
+   * @param cfg         CONFIG.player
+   * @param spawn       [x, y, z]
+   * @param animLengths { idle: 2.1, roll: 0.9, … } — длины анимаций, с
    */
   constructor(cfg, spawn, animLengths) {
     this.cfg = cfg;
-    this.pos = { x: spawn[0], y: spawn[1], z: spawn[2] };
+    this.spawn = spawn;
+    this.len = (name) => animLengths[name] ?? 1;
+    this.anim = { name: 'idle', speed: 1, restart: false };
+    this.respawn();
+  }
+
+  respawn() {
+    const [x, y, z] = this.spawn;
+    this.pos = { x, y, z };
     this.vel = { x: 0, z: 0 };
-    this.facing = (cfg.startFacingDeg * Math.PI) / 180; // 0 — смотрит в +Z
-    this.animLengths = animLengths;
-    this.swing = -1;     // номер текущего удара (−1 — не бьёт)
-    this.swingT = 0;
+    this.facing = (this.cfg.startFacingDeg * Math.PI) / 180; // 0 — смотрит в +Z
+    this.state = 'move';
+    this.t = 0;            // время в текущем состоянии, с
+    this.crouched = false;
+    this.armed = false;    // меч в руках
+    this.calmTime = 0;     // сколько секунд нет повода для боя
+    this.idleTime = 0;     // сколько секунд стоит без дела
+    this.oneShot = null;   // разовая анимация поверх движения: lookAround, sprintEnter, swordExit
+    this.wasSprinting = false;
+    this.swing = 0;
     this.swingNext = false;
-    // Что играть: { name, speed, restart } — restart=true, когда удар начинается заново.
-    this.anim = { name: 'Idle', speed: 1, restart: false };
+    this.hitDone = false;
+    this._play('idle', 1, true);
   }
 
   /**
-   * @param dt        время кадра, с
-   * @param move      { x, y } с клавиатуры (экранные оси)
-   * @param cameraYaw поворот камеры, рад (направления — относительно камеры)
-   * @param walk      идти шагом
-   * @param attack    удар нажат в этом кадре
-   * @param aimAtCamera удар без направления — туда, куда смотрит камера (вид из-за плеча)
-   * @param boxes     препятствия (collision.js)
+   * @param dt     время кадра, с
+   * @param input  { move:{x,y}, cameraYaw, sprint, crouchToggle, roll, attack, die, aimAtCamera }
+   * @param world  { boxes, enemies:[{x,z,radius}] }
+   * @returns      { hits: [враги, по которым попал удар в этом кадре] }
    */
-  update(dt, { move, cameraYaw, walk, attack, aimAtCamera = false }, boxes) {
-    this.aimYaw = aimAtCamera ? cameraYaw + Math.PI : null;
+  update(dt, input, world) {
     const c = this.cfg;
+    const out = { hits: [] };
+    this.anim.restart = false;
+    this.t += dt;
+
     // Экранное направление → мировое (поворот на угол камеры вокруг вертикали).
-    const cos = Math.cos(cameraYaw), sin = Math.sin(cameraYaw);
-    const dir = { x: move.x * cos + move.y * sin, z: -move.x * sin + move.y * cos };
+    const cos = Math.cos(input.cameraYaw), sin = Math.sin(input.cameraYaw);
+    const m = input.move;
+    const dir = { x: m.x * cos + m.y * sin, z: -m.x * sin + m.y * cos };
     const moving = dir.x * dir.x + dir.z * dir.z > 0.001;
 
-    this.anim.restart = false;
-    this._updateAttack(dt, attack, dir, moving);
+    // ---------- смерть ----------
+    if (this.state === 'dead') {
+      this._push(0, dt);
+      this._collide(dt, world.boxes ?? []);
+      if (this.t >= this.len('death') + c.respawnAfter) this.respawn();
+      return out;
+    }
+    if (input.die) {
+      this._enter('dead', 'death');
+      return out;
+    }
 
-    let tx = 0, tz = 0;
-    if (this.swing >= 0) {
-      const [from, to, speed] = c.combo[this.swing].lunge;
-      if (this.swingT >= from && this.swingT <= to) {
-        tx = Math.sin(this.facing) * speed;
-        tz = Math.cos(this.facing) * speed;
+    // ---------- бой: рядом враг или недавно били ----------
+    const near = (world.enemies ?? []).some((e) => Math.hypot(e.x - this.pos.x, e.z - this.pos.z) < c.combatRange);
+    if (near || this.state === 'attack') this.calmTime = 0;
+    else this.calmTime += dt;
+    if (near) this.armed = true; // меч в руках (анимации доставания нет)
+
+    // ---------- переходы ----------
+    if (input.roll && this.state !== 'roll') {
+      this.crouched = false;
+      if (moving) this.facing = Math.atan2(dir.x, dir.z);
+      this._enter('roll', 'roll');
+    } else if (input.attack && this.state !== 'roll') {
+      if (this.state === 'attack') this.swingNext = true;
+      else this._startSwing(0, dir, moving, input);
+    }
+    if (input.crouchToggle && this.state === 'move') this.crouched = !this.crouched;
+
+    // ---------- состояния ----------
+    if (this.state === 'roll') {
+      const k = this.t / this.len('roll');
+      const r = c.roll;
+      this._push(k >= r.from && k <= r.to ? r.speed : 0, dt);
+      if (k >= 1) this._enter('move', null);
+    } else if (this.state === 'attack') {
+      const s = c.combo[this.swing];
+      const k = this.t / this.len(s.anim);
+      this._push(k >= s.lunge[0] && k <= s.lunge[1] ? s.lunge[2] : 0, dt);
+      if (!this.hitDone && k >= s.hitAt) {
+        this.hitDone = true;
+        out.hits = this._hitTargets(world.enemies ?? []);
+      }
+      if (this.swingNext && this.swing + 1 < c.combo.length && k >= s.next) {
+        this._startSwing(this.swing + 1, dir, moving, input);
+      } else if (k >= 1) {
+        this._enter('move', null);
       }
     } else {
-      const speed = walk ? c.walkSpeed : c.runSpeed;
-      tx = dir.x * speed;
-      tz = dir.z * speed;
+      this._moveState(dt, dir, moving, input);
     }
-    const step = c.acceleration * dt;
-    this.vel.x = moveToward(this.vel.x, tx, step);
-    this.vel.z = moveToward(this.vel.z, tz, step);
-    this.pos.x += this.vel.x * dt;
-    this.pos.z += this.vel.z * dt;
-    resolveCircle(this.pos, c.radius, boxes);
 
-    if (this.swing >= 0) return;
+    this._collide(dt, world.boxes ?? []);
+    return out;
+  }
+
+  // Ходьба / бег / спринт / присед / стойка.
+  _moveState(dt, dir, moving, input) {
+    const c = this.cfg;
+    const sprint = input.sprint && moving;
+    if (sprint) this.crouched = false;
+    const speed = this.crouched ? c.crouchSpeed : sprint ? c.sprintSpeed : c.jogSpeed;
+    const k = Math.min(Math.hypot(input.move.x, input.move.y), 1);
+    const step = c.acceleration * dt;
+    this.vel.x = moveToward(this.vel.x, dir.x * speed * k, step);
+    this.vel.z = moveToward(this.vel.z, dir.z * speed * k, step);
     if (moving) {
       this.facing = lerpAngle(this.facing, Math.atan2(dir.x, dir.z), Math.min(c.turnSpeed * dt, 1));
     }
-    const v = Math.hypot(this.vel.x, this.vel.z);
-    if (v > 3.5) this._setAnim('Run', Math.min(Math.max(v / c.runAnimSpeed, 0.7), 1.6));
-    else if (v > 0.3) this._setAnim('Walk', Math.min(Math.max(v / c.walkAnimSpeed, 0.6), 2.0));
-    else this._setAnim('Idle', 1);
-  }
 
-  _updateAttack(dt, attack, dir, moving) {
-    if (this.swing < 0) {
-      if (attack) this._startSwing(0, dir, moving);
+    // Разовая анимация (оглядывается / начало спринта / убирает меч) — пока не кончится.
+    if (this.oneShot) {
+      const o = this.oneShot;
+      o.t += dt;
+      const cancelled = ((o.name === 'lookAround' || o.name === 'swordExit') && (moving || this.crouched))
+        || (o.name === 'sprintEnter' && !sprint);
+      if (cancelled) {
+        this.oneShot = null;
+      } else if (o.t >= this.len(o.name)) {
+        if (o.name === 'swordExit') this.armed = false;
+        this.oneShot = null;
+      } else {
+        return;
+      }
+    }
+
+    // Спринт: сначала Sprint_Enter, потом Sprint.
+    if (sprint && !this.wasSprinting) {
+      this.wasSprinting = true;
+      this._oneShot('sprintEnter');
       return;
     }
-    this.swingT += dt;
-    if (attack) this.swingNext = true;
-    const combo = this.cfg.combo;
-    if (this.swingNext && this.swing + 1 < combo.length && this.swingT >= combo[this.swing].next) {
-      this._startSwing(this.swing + 1, dir, moving);
-    } else if (this.swingT >= (this.animLengths[combo[this.swing].anim] ?? 0.8)) {
-      this.swing = -1;
+    this.wasSprinting = sprint;
+
+    const v = Math.hypot(this.vel.x, this.vel.z);
+    if (moving || v > 0.3) {
+      this.idleTime = 0;
+      if (this.crouched) this._play('crouchMove', this._animRate('crouchMove', v));
+      else if (sprint) this._play('sprint', this._animRate('sprint', v));
+      else this._play('jog', this._animRate('jog', v));
+      return;
+    }
+
+    // Стоит.
+    if (this.crouched) {
+      this._play('crouchIdle', 1);
+    } else if (this.armed) {
+      // Бой кончился — убираем меч, иначе стойка с мечом.
+      if (this.calmTime >= c.combatCooldown) this._oneShot('swordExit');
+      else this._play('swordIdle', 1);
+    } else {
+      this.idleTime += dt;
+      if (this.idleTime >= c.lookAroundAfter) {
+        this.idleTime = 0;
+        this._oneShot('lookAround');
+      } else {
+        this._play('idle', 1);
+      }
     }
   }
 
-  _startSwing(i, dir, moving) {
+  _startSwing(i, dir, moving, input) {
+    this.crouched = false;
+    this.armed = true;
     if (moving) this.facing = Math.atan2(dir.x, dir.z); // бьём туда, куда зажато направление
-    else if (this.aimYaw !== null) this.facing = this.aimYaw; // иначе — куда смотрит камера
+    else if (input.aimAtCamera) this.facing = input.cameraYaw + Math.PI; // иначе — куда смотрит камера
     this.swing = i;
-    this.swingT = 0;
     this.swingNext = false;
-    this.anim = { name: this.cfg.combo[i].anim, speed: 1, restart: true };
+    this.hitDone = false;
+    this._enter('attack', this.cfg.combo[i].anim);
   }
 
-  _setAnim(name, speed) {
+  /** Враги перед героем в секторе удара. */
+  _hitTargets(enemies) {
+    const c = this.cfg;
+    const fx = Math.sin(this.facing), fz = Math.cos(this.facing);
+    const half = (c.hitAngleDeg * Math.PI) / 360;
+    return enemies.filter((e) => {
+      const dx = e.x - this.pos.x, dz = e.z - this.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > c.hitRange + (e.radius ?? 0)) return false;
+      if (d < 0.01) return true;
+      return Math.acos(clamp((dx * fx + dz * fz) / d, -1, 1)) <= half;
+    });
+  }
+
+  _enter(state, anim) {
+    this.state = state;
+    this.t = 0;
+    this.oneShot = null;
+    this.idleTime = 0;
+    if (anim) this._play(anim, 1, true);
+  }
+
+  _oneShot(name) {
+    this.oneShot = { name, t: 0 };
+    this._play(name, 1, true);
+  }
+
+  _play(name, speed, restart = false) {
     this.anim.name = name;
     this.anim.speed = speed;
+    if (restart) this.anim.restart = true;
+  }
+
+  /** Скорость анимации под скорость движения — чтобы ноги не скользили. */
+  _animRate(name, v) {
+    const base = this.cfg.animations[name]?.speed;
+    return base ? clamp(v / base, 0.6, 1.5) : 1;
+  }
+
+  /** Движение вперёд по взгляду (кувырок, рывок удара) или торможение (speed = 0). */
+  _push(speed, dt) {
+    const step = this.cfg.acceleration * 2 * dt;
+    this.vel.x = moveToward(this.vel.x, Math.sin(this.facing) * speed, step);
+    this.vel.z = moveToward(this.vel.z, Math.cos(this.facing) * speed, step);
+  }
+
+  _collide(dt, boxes) {
+    this.pos.x += this.vel.x * dt;
+    this.pos.z += this.vel.z * dt;
+    resolveCircle(this.pos, this.cfg.radius, boxes);
   }
 }
