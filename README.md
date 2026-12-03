@@ -6,7 +6,7 @@
 Движок — **Three.js** (лежит в `vendor/`, ~700 КБ). Ничего не надо устанавливать и собирать:
 игра открывается сразу и идёт даже на старых ноутбуках.
 
-**Играть:** https://kokinggu.github.io/Polygon/
+**Играть:** https://kokinggu.github.io/polygon/
 
 ![Полигон](docs/preview.png)
 
