@@ -40,6 +40,7 @@ async function start() {
 
   const rig = new CameraRig(CONFIG.camera, window.innerWidth / window.innerHeight);
   const input = new Input(window);
+  input.setPointerLockTarget(renderer.domElement);
   const target = new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z);
   rig.snapTo(target);
 
@@ -54,12 +55,15 @@ async function start() {
 
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 1 / 20); // после паузы вкладки — без рывка
+    const m = input.mouseDelta();
+    rig.rotate(m.dx, m.dy, m.wheel);
 
     player.update(dt, {
       move: input.moveVector(),
       cameraYaw: rig.yaw,
       walk: input.held('walk'),
       attack: input.justPressed('attack'),
+      aimAtCamera: true,
     }, boxes);
     view.sync(player, dt);
 

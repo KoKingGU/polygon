@@ -1,5 +1,5 @@
 {
-  "background": "#2a3442",
+  "sky": { "top": "#7fa3cf", "horizon": "#c3d0dd", "fogNear": 30, "fogFar": 75 },
   "spawn": [0, 0, 0],
   "floor": {
     "tile": 1.5,

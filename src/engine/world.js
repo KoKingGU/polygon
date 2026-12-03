@@ -17,7 +17,12 @@ export function createRenderer(container, quality) {
 
 export function createScene(level, cfg, quality) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(level.background ?? '#2a3442');
+  const sky = level.sky ?? {};
+  const horizon = new THREE.Color(sky.horizon ?? '#c3d0dd');
+  scene.background = horizon;
+  // Туман прячет край пола и делает даль светлее — видно горизонт, как в Spellbreak.
+  scene.fog = new THREE.Fog(horizon, sky.fogNear ?? 30, sky.fogFar ?? 75);
+  scene.add(createSky(sky.top ?? '#7fa3cf', horizon));
 
   // Рассеянный свет (небо сверху, пол снизу) + солнце с тенью.
   scene.add(new THREE.HemisphereLight('#b4c4dc', '#3a4556', 2.0));
@@ -48,6 +53,27 @@ export function createScene(level, cfg, quality) {
 export function followSun(sun, target) {
   sun.target.position.copy(target);
   sun.position.copy(target).addScaledVector(sun.userData.dir, 30);
+}
+
+/** Небо: большая сфера с градиентом (сверху синее, у горизонта светлее). Ездит за камерой. */
+function createSky(topColor, horizon) {
+  const geo = new THREE.SphereGeometry(300, 16, 12);
+  const top = new THREE.Color(topColor);
+  const colors = [];
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const t = Math.max(0, pos.getY(i) / 300); // 0 у горизонта, 1 в зените
+    const c = horizon.clone().lerp(top, Math.pow(t, 0.6));
+    colors.push(c.r, c.g, c.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false,
+  }));
+  mesh.name = 'Sky';
+  mesh.renderOrder = -1;
+  mesh.onBeforeRender = (r, s, camera) => mesh.position.copy(camera.position);
+  return mesh;
 }
 
 // ---------- Пол ----------

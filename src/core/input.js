@@ -21,10 +21,38 @@ export class Input {
       if (!e.repeat) this._press(e.code);
     });
     target.addEventListener('keyup', (e) => this.down.delete(e.code));
-    target.addEventListener('mousedown', (e) => this._press('Mouse' + e.button));
     target.addEventListener('mouseup', (e) => this.down.delete('Mouse' + e.button));
     target.addEventListener('blur', () => this.down.clear());
     target.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // Мышь крутит камеру. Клик по игре захватывает курсор (Esc — отпустить);
+    // без захвата камеру можно крутить, зажав правую кнопку.
+    this.mouse = { dx: 0, dy: 0, wheel: 0 };
+    this.lockTarget = null;
+    target.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && this.lockTarget && !document.pointerLockElement) {
+        this.lockTarget.requestPointerLock?.()?.catch?.(() => {});
+        return; // первый клик только захватывает курсор, а не бьёт
+      }
+      this._press('Mouse' + e.button);
+    });
+    target.addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement || this.down.has('Mouse2')) {
+        this.mouse.dx += e.movementX;
+        this.mouse.dy += e.movementY;
+      }
+    });
+    target.addEventListener('wheel', (e) => { this.mouse.wheel += Math.sign(e.deltaY); }, { passive: true });
+  }
+
+  /** Элемент (canvas), который захватывает курсор по клику. */
+  setPointerLockTarget(el) {
+    this.lockTarget = el;
+  }
+
+  /** Сколько сдвинулась мышь с прошлого кадра. */
+  mouseDelta() {
+    return this.mouse;
   }
 
   _press(code) {
@@ -52,5 +80,6 @@ export class Input {
   /** Вызывать в конце каждого кадра. */
   endFrame() {
     this.pressed.clear();
+    this.mouse.dx = this.mouse.dy = this.mouse.wheel = 0;
   }
 }

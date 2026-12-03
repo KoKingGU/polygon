@@ -40,9 +40,11 @@ export class PlayerLogic {
    * @param cameraYaw поворот камеры, рад (направления — относительно камеры)
    * @param walk      идти шагом
    * @param attack    удар нажат в этом кадре
+   * @param aimAtCamera удар без направления — туда, куда смотрит камера (вид из-за плеча)
    * @param boxes     препятствия (collision.js)
    */
-  update(dt, { move, cameraYaw, walk, attack }, boxes) {
+  update(dt, { move, cameraYaw, walk, attack, aimAtCamera = false }, boxes) {
+    this.aimYaw = aimAtCamera ? cameraYaw + Math.PI : null;
     const c = this.cfg;
     // Экранное направление → мировое (поворот на угол камеры вокруг вертикали).
     const cos = Math.cos(cameraYaw), sin = Math.sin(cameraYaw);
@@ -98,6 +100,7 @@ export class PlayerLogic {
 
   _startSwing(i, dir, moving) {
     if (moving) this.facing = Math.atan2(dir.x, dir.z); // бьём туда, куда зажато направление
+    else if (this.aimYaw !== null) this.facing = this.aimYaw; // иначе — куда смотрит камера
     this.swing = i;
     this.swingT = 0;
     this.swingNext = false;
