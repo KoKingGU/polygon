@@ -1,0 +1,56 @@
+// Ввод с клавиатуры и мыши → действия игры. Использует e.code (физические клавиши),
+// поэтому WASD работает и на русской раскладке.
+// Движок не нужен — только браузер.
+
+const BINDINGS = {
+  forward: ['KeyW', 'ArrowUp'],
+  back: ['KeyS', 'ArrowDown'],
+  left: ['KeyA', 'ArrowLeft'],
+  right: ['KeyD', 'ArrowRight'],
+  walk: ['ShiftLeft', 'ShiftRight'],
+  attack: ['KeyJ', 'Mouse0'],
+  debug: ['F3'],
+};
+
+export class Input {
+  constructor(target = window) {
+    this.down = new Set();
+    this.pressed = new Set(); // нажато в этом кадре
+    target.addEventListener('keydown', (e) => {
+      if (Object.values(BINDINGS).some((codes) => codes.includes(e.code))) e.preventDefault();
+      if (!e.repeat) this._press(e.code);
+    });
+    target.addEventListener('keyup', (e) => this.down.delete(e.code));
+    target.addEventListener('mousedown', (e) => this._press('Mouse' + e.button));
+    target.addEventListener('mouseup', (e) => this.down.delete('Mouse' + e.button));
+    target.addEventListener('blur', () => this.down.clear());
+    target.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  _press(code) {
+    this.down.add(code);
+    this.pressed.add(code);
+  }
+
+  held(action) {
+    return BINDINGS[action].some((c) => this.down.has(c));
+  }
+
+  justPressed(action) {
+    return BINDINGS[action].some((c) => this.pressed.has(c));
+  }
+
+  /** Направление движения: x — вправо, y — «вниз по экрану» (назад). Длина ≤ 1. */
+  moveVector() {
+    let x = (this.held('right') ? 1 : 0) - (this.held('left') ? 1 : 0);
+    let y = (this.held('back') ? 1 : 0) - (this.held('forward') ? 1 : 0);
+    const len = Math.hypot(x, y);
+    if (len > 1) { x /= len; y /= len; }
+    return { x, y };
+  }
+
+  /** Вызывать в конце каждого кадра. */
+  endFrame() {
+    this.pressed.clear();
+  }
+}

@@ -37,10 +37,6 @@ concurrency:
   group: ${{ github.event_name == 'push' && 'deploy-main' || format('deploy-{0}', github.run_id) }}
   cancel-in-progress: false
 
-env:
-  GODOT_VERSION: "4.7.1"
-  GODOT_RELEASE: "stable"
-
 jobs:
   build:
     # Сборка основной версии (для превью сборка уже сделана в «PR preview»).
@@ -53,11 +49,9 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
 
-      - name: Setup Godot
-        uses: ./.github/actions/setup-godot
+      - uses: actions/setup-node@v4
         with:
-          version: ${{ env.GODOT_VERSION }}
-          release: ${{ env.GODOT_RELEASE }}
+          node-version: 22
 
       - name: Version number
         id: ver
@@ -68,23 +62,11 @@ jobs:
           echo "release=release-$N" >> "$GITHUB_OUTPUT"
           V="${{ inputs.ref }}"
           [ -z "$V" ] && V="release-$N"
-          SHA=$(git rev-parse --short HEAD)
-          # В старых версиях (до release-4) файла нет — тогда просто пропускаем.
-          if [ -f scripts/build_info.gd ]; then
-            sed -i "s/const VERSION := \"dev\"/const VERSION := \"$V ($SHA)\"/" scripts/build_info.gd
-            grep -q "$SHA" scripts/build_info.gd
-          fi
+          echo "label=$V ($(git rev-parse --short HEAD))" >> "$GITHUB_OUTPUT"
 
-      - name: Export Web
-        run: |
-          godot --headless --import || true
-          mkdir -p build/web
-          godot --headless --export-release "Web" build/web/index.html
-          test -f build/web/index.pck
-
-      - name: Cache busting
-        # Метки версии на файлах игры + проверка свежести самой страницы (см. .github/scripts/cache_bust.py).
-        run: python3 .github/scripts/cache_bust.py build/web "$(git rev-parse --short HEAD)"
+      - name: Build site
+        # Проверка синтаксиса JS + копия файлов игры + метка версии (см. .github/scripts/build_site.sh).
+        run: .github/scripts/build_site.sh build/web "${{ steps.ver.outputs.label }}"
 
       - uses: actions/upload-artifact@v4
         with:

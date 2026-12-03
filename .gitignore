@@ -1,7 +1,4 @@
-# Godot 4
-.godot/
-*.translation
-export_presets.cfg.bak
-
 # Сборки
 build/
+node_modules/
+.DS_Store

@@ -1,0 +1,85 @@
+// Точка входа: грузит карту и персонажа, крутит игровой цикл.
+// Связывает логику (src/core — без движка) и отрисовку (src/engine — Three.js).
+
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { CONFIG } from './config.js';
+import { Input } from './core/input.js';
+import { makeBox } from './core/collision.js';
+import { PlayerLogic } from './core/player_logic.js';
+import { createRenderer, createScene, buildObjects, followFloor, followSun } from './engine/world.js';
+import { CharacterView } from './engine/character.js';
+import { CameraRig } from './engine/camera_rig.js';
+
+const V = window.GAME_VERSION && !window.GAME_VERSION.startsWith('__') ? window.GAME_VERSION : 'dev';
+const bust = (url) => (V === 'dev' ? url : `${url}?v=${encodeURIComponent(V)}`);
+
+const ui = {
+  loading: document.getElementById('loading'),
+  version: document.getElementById('version'),
+  fps: document.getElementById('fps'),
+};
+
+async function start() {
+  ui.version.textContent = `Polygon · ${V}`;
+  const qName = new URLSearchParams(location.search).get('quality') ?? 'normal';
+  const quality = CONFIG.graphics[qName] ?? CONFIG.graphics.normal;
+
+  const level = await (await fetch(bust('data/level.json'))).json();
+  const renderer = createRenderer(document.body, quality);
+  const { scene, sun, floor, objects } = createScene(level, CONFIG, quality);
+  const loader = new GLTFLoader();
+
+  const [gltf, boxes] = await Promise.all([
+    loader.loadAsync(bust(CONFIG.player.model)),
+    buildObjects(objects, level.objects ?? [], loader, makeBox),
+  ]);
+  const view = new CharacterView(gltf, CONFIG.player);
+  scene.add(view.root);
+  const player = new PlayerLogic(CONFIG.player, level.spawn ?? [0, 0, 0], view.animLengths());
+
+  const rig = new CameraRig(CONFIG.camera, window.innerWidth / window.innerHeight);
+  const input = new Input(window);
+  const target = new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z);
+  rig.snapTo(target);
+
+  window.addEventListener('resize', () => {
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    rig.resize(window.innerWidth / window.innerHeight);
+  });
+
+  ui.loading.remove();
+  const clock = new THREE.Clock();
+  let frames = 0, fpsTime = 0;
+
+  renderer.setAnimationLoop(() => {
+    const dt = Math.min(clock.getDelta(), 1 / 20); // после паузы вкладки — без рывка
+
+    player.update(dt, {
+      move: input.moveVector(),
+      cameraYaw: rig.yaw,
+      walk: input.held('walk'),
+      attack: input.justPressed('attack'),
+    }, boxes);
+    view.sync(player, dt);
+
+    target.set(player.pos.x, player.pos.y, player.pos.z);
+    rig.update(target, dt);
+    followFloor(floor, target);
+    followSun(sun, target);
+    renderer.render(scene, rig.camera);
+
+    if (input.justPressed('debug')) ui.fps.hidden = !ui.fps.hidden;
+    frames++; fpsTime += dt;
+    if (fpsTime >= 0.5) {
+      ui.fps.textContent = `${Math.round(frames / fpsTime)} FPS · ${renderer.info.render.calls} draw calls`;
+      frames = 0; fpsTime = 0;
+    }
+    input.endFrame();
+  });
+}
+
+start().catch((e) => {
+  console.error(e);
+  ui.loading.textContent = 'Ошибка загрузки: ' + e.message;
+});

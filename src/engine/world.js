@@ -1,0 +1,140 @@
+// Three.js: рендер, свет, пол и объекты карты из data/level.json.
+// При переезде на другой движок переписывается только папка src/engine.
+
+import * as THREE from 'three';
+import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
+
+export function createRenderer(container, quality) {
+  const renderer = new THREE.WebGLRenderer({ antialias: quality.antialias, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.pixelRatio));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap; // дешевле, чем PCFSoft
+  container.appendChild(renderer.domElement);
+  return renderer;
+}
+
+export function createScene(level, cfg, quality) {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(level.background ?? '#2a3442');
+
+  // Рассеянный свет (небо сверху, пол снизу) + солнце с тенью.
+  scene.add(new THREE.HemisphereLight('#b4c4dc', '#3a4556', 2.0));
+  const sun = new THREE.DirectionalLight('#fff6e8', 4.2);
+  const [dx, dy, dz] = cfg.sun.direction;
+  sun.userData.dir = new THREE.Vector3(dx, dy, dz).normalize();
+  if (cfg.sun.shadows) {
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(quality.shadowMap, quality.shadowMap);
+    const a = cfg.sun.shadowArea;
+    Object.assign(sun.shadow.camera, { left: -a, right: a, top: a, bottom: -a, near: 1, far: 80 });
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.02;
+  }
+  scene.add(sun, sun.target);
+
+  const floor = createFloor(level.floor);
+  scene.add(floor);
+
+  const objects = new THREE.Group();
+  objects.name = 'Objects';
+  scene.add(objects);
+
+  return { scene, sun, floor, objects };
+}
+
+/** Солнце и область теней ездят за игроком — тени чёткие при маленькой карте теней. */
+export function followSun(sun, target) {
+  sun.target.position.copy(target);
+  sun.position.copy(target).addScaledVector(sun.userData.dir, 30);
+}
+
+// ---------- Пол ----------
+
+/** Шахматный пол: текстура рисуется кодом, квадрат пола едет за игроком («бесконечный» пол). */
+function createFloor(f) {
+  const tile = f.tile ?? 1.5;
+  const px = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = px * 2;
+  const g = canvas.getContext('2d');
+  for (let i = 0; i < 2; i++) {
+    for (let j = 0; j < 2; j++) {
+      g.fillStyle = (i + j) % 2 ? f.colorB : f.colorA;
+      g.fillRect(i * px, j * px, px, px);
+    }
+  }
+  g.strokeStyle = f.line;
+  g.lineWidth = 2;
+  for (let k = 0; k <= 2; k++) {
+    g.beginPath(); g.moveTo(k * px, 0); g.lineTo(k * px, px * 2); g.stroke();
+    g.beginPath(); g.moveTo(0, k * px); g.lineTo(px * 2, k * px); g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+
+  const size = f.size ?? 160;
+  const period = tile * 2; // текстура = 2×2 клетки
+  tex.repeat.set(size / period, size / period);
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2),
+    new THREE.MeshLambertMaterial({ map: tex }),
+  );
+  mesh.receiveShadow = true;
+  mesh.name = 'Floor';
+  mesh.userData.period = period;
+  return mesh;
+}
+
+/** Сдвигает пол за игроком шагом в период текстуры — клетки остаются на месте. */
+export function followFloor(floor, target) {
+  const p = floor.userData.period;
+  floor.position.set(Math.round(target.x / p) * p, 0, Math.round(target.z / p) * p);
+}
+
+// ---------- Объекты карты ----------
+
+/**
+ * Создаёт объекты из level.objects. Возвращает список прямоугольников для столкновений.
+ * Поддерживаемые типы — см. README («Как добавить объект»).
+ */
+export async function buildObjects(group, list, loader, makeBox) {
+  const boxes = [];
+  const models = new Map();
+  for (const o of list) {
+    const [x, y, z] = o.pos ?? [0, 0, 0];
+    const rotY = ((o.rotY ?? 0) * Math.PI) / 180;
+    let node;
+    if (o.type === 'box' || o.type === 'cylinder') {
+      const [w, h, d] = o.size ?? [1, 1, 1];
+      const geo = o.type === 'box'
+        ? new THREE.BoxGeometry(w, h, d)
+        : new THREE.CylinderGeometry(w / 2, w / 2, h, o.segments ?? 16);
+      node = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: o.color ?? '#888888' }));
+      node.position.set(x, y + h / 2, z); // pos — точка на полу под центром объекта
+      if (o.collide !== false) {
+        // поворот учитываем только кратный 90° (для простоты)
+        const swap = Math.round(Math.abs(o.rotY ?? 0) / 90) % 2 === 1;
+        boxes.push(makeBox(x, z, swap ? d : w, swap ? w : d));
+      }
+    } else if (o.type === 'model') {
+      if (!models.has(o.src)) models.set(o.src, loader.loadAsync(o.src));
+      const gltf = await models.get(o.src);
+      node = cloneModel(gltf.scene); // обычный clone() ломает модели с костями
+      node.position.set(x, y, z);
+      node.scale.setScalar(o.scale ?? 1);
+      if (Array.isArray(o.collide)) boxes.push(makeBox(x, z, o.collide[0], o.collide[1]));
+    } else {
+      console.warn('Неизвестный тип объекта', o);
+      continue;
+    }
+    node.rotation.y = rotY;
+    node.name = o.id ?? o.type;
+    node.traverse((n) => { if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; } });
+    group.add(node);
+  }
+  return boxes;
+}

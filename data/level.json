@@ -1,0 +1,15 @@
+{
+  "background": "#2a3442",
+  "spawn": [0, 0, 0],
+  "floor": {
+    "tile": 1.5,
+    "size": 160,
+    "colorA": "#4c6a90",
+    "colorB": "#435f83",
+    "line": "#55739a"
+  },
+  "objects": [
+    { "id": "pillar-base", "type": "box", "pos": [-1.5, 0, -6.5], "size": [3, 1, 3], "color": "#2b2d32" },
+    { "id": "pillar", "type": "box", "pos": [-1.5, 1, -6.5], "size": [1.4, 10, 1.4], "color": "#2b2d32" }
+  ]
+}
