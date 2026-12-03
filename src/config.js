@@ -29,7 +29,7 @@ export const CONFIG = {
     acceleration: 30,
     turnSpeed: 12,
     startFacingDeg: 180, // 180 — спиной к камере
-    lookAroundAfter: 8,  // через сколько секунд без дела оглядываться, с
+    lookAroundAfter: 8,  // через сколько секунд без дела сменить позу (lookAround), с
     respawnAfter: 3,     // через сколько секунд после смерти встать на старте, с
 
     // Кувырок (пробел): рывок вперёд в долях длины анимации [от, до] и скорость, м/с.
@@ -43,34 +43,44 @@ export const CONFIG = {
     hitRange: 1.8,
     hitAngleDeg: 70,
 
-    // Комбо на ЛКМ. Для каждого удара: анимация (имя из animations ниже),
-    // с какой доли анимации можно нажать следующий удар, рывок [от, до, скорость] и момент попадания.
+    // Комбо на ЛКМ: удары по очереди, пока кликаешь. Для каждого удара:
+    //   anim — замах (имя из animations ниже), rec — возврат в стойку, если дальше не кликнули;
+    //   next — с какой доли замаха клик уже засчитывается в следующий удар;
+    //   lunge — рывок [от, до (доли замаха), скорость м/с]; hitAt — момент попадания (доля замаха).
     combo: [
-      { anim: 'attack1', next: 0.45, lunge: [0.1, 0.4, 3], hitAt: 0.4 },
-      { anim: 'attack2', next: 0.45, lunge: [0.1, 0.4, 3], hitAt: 0.4 },
-      { anim: 'attack3', next: 2, lunge: [0.1, 0.45, 4], hitAt: 0.45 },
+      { anim: 'attack1', rec: 'attack1Rec', next: 0.3, lunge: [0.0, 0.8, 2.5], hitAt: 0.9 },
+      { anim: 'attack2', rec: 'attack2Rec', next: 0.3, lunge: [0.0, 0.8, 2.5], hitAt: 0.9 },
+      { anim: 'attack3', next: 2, lunge: [0.05, 0.3, 4], hitAt: 0.33 },
     ],
+    // Удар на бегу (ЛКМ во время спринта) — отдельная анимация.
+    sprintAttack: { anim: 'sprintAttack', lunge: [0.0, 0.3, 6], hitAt: 0.27 },
 
     // Какие анимации из файла модели что играют. Слева — что делает герой, справа — имя в файле.
-    // loop: false — проиграть один раз.
+    // loop: false — проиграть один раз. Файл собирается tools/pack_character.py
+    // по списку assets/characters/ual/animations.txt.
     animations: {
-      idle:        { clip: 'Idle' },
-      lookAround:  { clip: 'Idle_LookAround', loop: false },
-      jog:         { clip: 'Jog_Fwd', speed: 4.5 },     // speed — под какую скорость сделана анимация, м/с
-      sprintEnter: { clip: 'Sprint_Enter', loop: false },
-      sprint:      { clip: 'Sprint', speed: 7.5 },
-      crouchIdle:  { clip: 'Crouch_Idle' },
-      crouchMove:  { clip: 'Crouch_Fwd', speed: 1.6 },
-      roll:        { clip: 'Roll', loop: false },
-      death:       { clip: 'Death02', loop: false },
-      swordIdle:   { clip: 'Sword_Idle' },
-      swordExit:   { clip: 'Sword_Exit', loop: false },
-      attack1:     { clip: 'Sword_Attack', loop: false },
-      attack2:     { clip: 'Sword_Attack', loop: false },
-      attack3:     { clip: 'Sword_Attack', loop: false },
+      idle:         { clip: 'Idle_Loop' },
+      lookAround:   { clip: 'Idle_FoldArms_Loop' },       // долго стоит без дела — скрестил руки
+      jog:          { clip: 'Jog_Fwd_Loop', speed: 4.5 }, // speed — под какую скорость сделана анимация, м/с
+      sprint:       { clip: 'Sprint_Loop', speed: 7.5 },
+      crouchIdle:   { clip: 'Crouch_Idle_Loop' },
+      crouchMove:   { clip: 'Crouch_Fwd_Loop', speed: 1.6 },
+      roll:         { clip: 'Roll', loop: false },
+      death:        { clip: 'Death01', loop: false },
+      swordIdle:    { clip: 'Sword_Idle' },
+      attack1:      { clip: 'Sword_Regular_A', loop: false },
+      attack1Rec:   { clip: 'Sword_Regular_A_Rec', loop: false },
+      attack2:      { clip: 'Sword_Regular_B', loop: false },
+      attack2Rec:   { clip: 'Sword_Regular_B_Rec', loop: false },
+      attack3:      { clip: 'Sword_Regular_C', loop: false },
+      sprintAttack: { clip: 'Sword_Attack', loop: false },
+      // В бесплатных наборах нет: Sprint_Enter, Sword_Exit, Idle_LookAround, Death02.
+      // Если добавишь (платная версия) — впиши сюда, логика их уже умеет:
+      // sprintEnter: { clip: 'Sprint_Enter', loop: false },
+      // swordExit:   { clip: 'Sword_Exit', loop: false },
     },
     // Меч в правой руке (виден в бою). Кость ищется по имени.
-    sword: { bone: /hand.*r|right.*hand/i, length: 0.9 },
+    sword: { bone: /^hand_r$/, length: 0.9, offset: [0, 0, 0], rotationDeg: [0, 0, 0] },
   },
 
   // Солнце: откуда светит (направление НА солнце) и тени.

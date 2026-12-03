@@ -51,6 +51,7 @@ async function start() {
     rig.resize(window.innerWidth / window.innerHeight);
   });
 
+  if (new URLSearchParams(location.search).has('debug')) window.game = { player, view, rig, enemies }; // для отладки в консоли
   ui.loading.remove();
   const clock = new THREE.Clock();
   let frames = 0, fpsTime = 0;

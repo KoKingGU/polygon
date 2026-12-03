@@ -1,0 +1,18 @@
+# Анимации, которые попадают в Character.glb (tools/pack_character.py).
+# Первый набор (UAL1):
+Idle_Loop
+Jog_Fwd_Loop
+Sprint_Loop
+Crouch_Idle_Loop
+Crouch_Fwd_Loop
+Roll
+Death01
+Sword_Idle
+Sword_Attack
+# Второй набор (UAL2):
+Idle_FoldArms_Loop
+Sword_Regular_A
+Sword_Regular_A_Rec
+Sword_Regular_B
+Sword_Regular_B_Rec
+Sword_Regular_C

@@ -84,8 +84,7 @@ function toLambert(m) {
 // ---------- Меч ----------
 
 /**
- * Простой меч из примитивов в правой руке. Направление и сдвиг относительно кости — sword.offset /
- * sword.rotationDeg в конфиге (у разных моделей кости повёрнуты по-разному).
+ * Простой меч из примитивов в правой руке, виден только в бою.
  */
 function attachSword(model, cfg) {
   if (!cfg) return null;
@@ -113,18 +112,33 @@ function attachSword(model, cfg) {
     m.castShadow = true;
     sword.add(m);
   }
-  // Размеры в метрах мира — компенсируем масштаб скелета.
+  // Хват: рукоять идёт поперёк костяшек — от мизинца к указательному пальцу, клинок выходит
+  // со стороны большого пальца; плоскость клинка — вдоль пальцев. Считается по костям ладони,
+  // поэтому подходит любой модели с пальцами; sword.offset / rotationDeg — для подстройки.
   model.updateMatrixWorld(true);
+  const local = (re) => {
+    let b = null;
+    bone.traverse((n) => { if (!b && n !== bone && re.test(n.name)) b = n; });
+    return b && bone.worldToLocal(new THREE.Vector3().setFromMatrixPosition(b.matrixWorld));
+  };
+  const index = local(/index_?0?1/i), pinky = local(/pinky_?0?1/i), middle = local(/middle_?0?1/i);
+  const holder = new THREE.Group();
+  if (index && pinky && middle) {
+    const up = index.clone().sub(pinky).normalize();                     // вдоль клинка
+    const along = middle.clone().projectOnPlane(up).normalize();          // вдоль пальцев
+    const side = new THREE.Vector3().crossVectors(along, up).normalize();
+    holder.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(along, up, side));
+    holder.position.copy(middle).multiplyScalar(0.55);                    // в кулаке, а не в запястье
+  }
   const s = new THREE.Vector3();
   bone.matrixWorld.decompose(new THREE.Vector3(), new THREE.Quaternion(), s);
-  const holder = new THREE.Group();
-  holder.scale.setScalar(1 / s.x);
+  holder.scale.setScalar(1 / s.x); // размеры меча — в метрах мира
   const [ox, oy, oz] = cfg.offset ?? [0, 0, 0];
   const [rx, ry, rz] = (cfg.rotationDeg ?? [0, 0, 0]).map((d) => (d * Math.PI) / 180);
-  holder.position.set(ox, oy, oz).multiplyScalar(1 / s.x);
-  holder.rotation.set(rx, ry, rz);
+  sword.position.set(ox, oy, oz);
+  sword.rotation.set(rx, ry, rz);
   holder.add(sword);
   bone.add(holder);
-  sword.visible = false;
+  holder.visible = false;
   return holder;
 }

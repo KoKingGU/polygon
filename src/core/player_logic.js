@@ -32,6 +32,7 @@ export class PlayerLogic {
     this.cfg = cfg;
     this.spawn = spawn;
     this.len = (name) => animLengths[name] ?? 1;
+    this.has = (name) => name in animLengths; // есть ли такая анимация в модели
     this.anim = { name: 'idle', speed: 1, restart: false };
     this.respawn();
   }
@@ -49,7 +50,8 @@ export class PlayerLogic {
     this.idleTime = 0;     // сколько секунд стоит без дела
     this.oneShot = null;   // разовая анимация поверх движения: lookAround, sprintEnter, swordExit
     this.wasSprinting = false;
-    this.swing = 0;
+    this.swing = 0;         // номер удара в комбо (-1 — удар на бегу)
+    this.phase = 'swing';   // swing — замах, rec — возврат в стойку
     this.swingNext = false;
     this.hitDone = false;
     this._play('idle', 1, true);
@@ -97,8 +99,14 @@ export class PlayerLogic {
       if (moving) this.facing = Math.atan2(dir.x, dir.z);
       this._enter('roll', 'roll');
     } else if (input.attack && this.state !== 'roll') {
-      if (this.state === 'attack') this.swingNext = true;
-      else this._startSwing(0, dir, moving, input);
+      if (this.state !== 'attack') {
+        const running = input.sprint && moving && this.has('sprintAttack');
+        this._startSwing(running ? -1 : 0, dir, moving, input);
+      } else if (this.phase === 'rec' && this.swing >= 0 && this.swing + 1 < c.combo.length) {
+        this._startSwing(this.swing + 1, dir, moving, input); // кликнул во время возврата — комбо продолжается
+      } else if (this.phase === 'swing' && this.t / this.len(this._swingCfg().anim) >= this._swingCfg().next) {
+        this.swingNext = true; // клик во время замаха — следующий удар сразу после него
+      }
     }
     if (input.crouchToggle && this.state === 'move') this.crouched = !this.crouched;
 
@@ -109,17 +117,23 @@ export class PlayerLogic {
       this._push(k >= r.from && k <= r.to ? r.speed : 0, dt);
       if (k >= 1) this._enter('move', null);
     } else if (this.state === 'attack') {
-      const s = c.combo[this.swing];
-      const k = this.t / this.len(s.anim);
-      this._push(k >= s.lunge[0] && k <= s.lunge[1] ? s.lunge[2] : 0, dt);
-      if (!this.hitDone && k >= s.hitAt) {
-        this.hitDone = true;
-        out.hits = this._hitTargets(world.enemies ?? []);
-      }
-      if (this.swingNext && this.swing + 1 < c.combo.length && k >= s.next) {
-        this._startSwing(this.swing + 1, dir, moving, input);
-      } else if (k >= 1) {
-        this._enter('move', null);
+      const s = this.swing < 0 ? c.sprintAttack : c.combo[this.swing];
+      if (this.phase === 'rec') {
+        this._push(0, dt);
+        if (this.t >= this.len(s.rec)) this._enter('move', null);
+      } else {
+        const k = this.t / this.len(s.anim);
+        this._push(k >= s.lunge[0] && k <= s.lunge[1] ? s.lunge[2] : 0, dt);
+        if (!this.hitDone && k >= s.hitAt) {
+          this.hitDone = true;
+          out.hits = this._hitTargets(world.enemies ?? []);
+        }
+        const canChain = this.swing >= 0 && this.swing + 1 < c.combo.length;
+        if (k >= 1) {
+          if (this.swingNext && canChain) this._startSwing(this.swing + 1, dir, moving, input);
+          else if (s.rec && this.has(s.rec)) { this.phase = 'rec'; this.t = 0; this._play(s.rec, 1, true); }
+          else this._enter('move', null);
+        }
       }
     } else {
       this._moveState(dt, dir, moving, input);
@@ -147,7 +161,7 @@ export class PlayerLogic {
     if (this.oneShot) {
       const o = this.oneShot;
       o.t += dt;
-      const cancelled = ((o.name === 'lookAround' || o.name === 'swordExit') && (moving || this.crouched))
+      const cancelled = (o.name !== 'sprintEnter' && (moving || this.crouched))
         || (o.name === 'sprintEnter' && !sprint);
       if (cancelled) {
         this.oneShot = null;
@@ -160,7 +174,7 @@ export class PlayerLogic {
     }
 
     // Спринт: сначала Sprint_Enter, потом Sprint.
-    if (sprint && !this.wasSprinting) {
+    if (sprint && !this.wasSprinting && this.has('sprintEnter')) {
       this.wasSprinting = true;
       this._oneShot('sprintEnter');
       return;
@@ -181,15 +195,18 @@ export class PlayerLogic {
       this._play('crouchIdle', 1);
     } else if (this.armed) {
       // Бой кончился — убираем меч, иначе стойка с мечом.
-      if (this.calmTime >= c.combatCooldown) this._oneShot('swordExit');
-      else this._play('swordIdle', 1);
+      if (this.calmTime < c.combatCooldown) this._play('swordIdle', 1);
+      else if (this.has('swordExit')) this._oneShot('swordExit');
+      else { this.armed = false; this._play('idle', 1); }
     } else {
       this.idleTime += dt;
-      if (this.idleTime >= c.lookAroundAfter) {
-        this.idleTime = 0;
+      if (this.idleTime < c.lookAroundAfter || !this.has('lookAround')) {
+        this._play('idle', 1);
+      } else if (c.animations.lookAround?.loop === false) {
+        this.idleTime = 0; // разовая анимация — проиграть и снова стоять
         this._oneShot('lookAround');
       } else {
-        this._play('idle', 1);
+        this._play('lookAround', 1); // зацикленная — пока не сдвинется
       }
     }
   }
@@ -200,9 +217,14 @@ export class PlayerLogic {
     if (moving) this.facing = Math.atan2(dir.x, dir.z); // бьём туда, куда зажато направление
     else if (input.aimAtCamera) this.facing = input.cameraYaw + Math.PI; // иначе — куда смотрит камера
     this.swing = i;
+    this.phase = 'swing';
     this.swingNext = false;
     this.hitDone = false;
-    this._enter('attack', this.cfg.combo[i].anim);
+    this._enter('attack', this._swingCfg().anim);
+  }
+
+  _swingCfg() {
+    return this.swing < 0 ? this.cfg.sprintAttack : this.cfg.combo[this.swing];
   }
 
   /** Враги перед героем в секторе удара. */
