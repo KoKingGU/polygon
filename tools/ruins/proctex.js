@@ -208,30 +208,6 @@ export function drawCracks(m, w, r, list) {
   for (const c of list) crack(...c, 0);
 }
 
-// ---------- мох ----------
-
-/** Мох: { color — плитка мха (кочки, светлые верхушки, жёлтый лишайник), mask — пятна (где мох гуще) }. */
-export function mossTile(S, seed) {
-  const N = makeNoise(seed);
-  const dark = hex('#283010'), base = hex('#4e5d24'), light = hex('#8b983d'), lich = hex('#c4a948');
-  const C = new Uint8ClampedArray(S * S * 4), Mk = new Float32Array(S * S);
-  let lo = 1e9, hi = -1e9;
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const u = x / S, v = y / S, j = y * S + x, i = j * 4;
-    const m = N.fbm(u, v, 3, 6); Mk[j] = m; lo = Math.min(lo, m); hi = Math.max(hi, m);
-    const clump = N.fbm(u + 0.3, v + 0.7, 20, 4), fine = N.fbm(u + 0.1, v + 0.2, 80, 2);
-    let col = mixC(dark, base, clamp01(0.55 + clump * 1.8));
-    col = mixC(col, light, clamp01(clump * 2.4 + fine * 0.9 - 0.2));
-    col = mixC(col, lich, clamp01((N.fbm(u + 0.9, v + 0.4, 10, 3) - 0.3) * 8) * 0.55);
-    const k = 0.9 + fine * 0.25;
-    C[i] = col[0] * k; C[i + 1] = col[1] * k; C[i + 2] = col[2] * k; C[i + 3] = 255;
-  }
-  const mask = canvas(S), mc = mask.getContext('2d'), img = mc.createImageData(S, S);
-  for (let j = 0; j < S * S; j++) { const g = ((Mk[j] - lo) / (hi - lo)) * 255; img.data[j * 4] = img.data[j * 4 + 1] = img.data[j * 4 + 2] = g; img.data[j * 4 + 3] = 255; }
-  mc.putImageData(img, 0, 0);
-  return { color: putColor(C, S, S), mask };
-}
-
 // ---------- трава, земля ----------
 
 /** Плитка земли: оранжевая осенняя трава (мазки) или тропа. { color, normal } */

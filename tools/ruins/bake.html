@@ -110,10 +110,6 @@ const disc = T.carvedStone(DS, DS, 333, (m, w, h, r) => {
 }, { light: '#e8dfcb', mid: '#c9bfac', shade: '#9997ad', freq: 3, depth: 1.1, normal: 12, lichenAmount: 0.35 });
 save('disc_color.jpg', disc.color); save('disc_normal.jpg', disc.normal, 'image/jpeg', 0.95);
 
-// ---------- мох (низ колонн) ----------
-const moss = T.mossTile(512, 901);
-save('moss_color.jpg', moss.color); save('moss_mask.jpg', moss.mask);
-
 // ---------- земля ----------
 const grass = T.groundTile(1024, 501, 'grass');
 save('grass_color.jpg', grass.color); save('grass_normal.jpg', grass.normal);

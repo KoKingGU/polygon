@@ -32,7 +32,7 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
     ...[0, 1, 2].flatMap((i) => [[`stele${i}`, `stele${i}_color.jpg`], [`stele${i}N`, `stele${i}_normal.jpg`, false]]),
     ['grass', 'grass_color.jpg'], ['grassN', 'grass_normal.jpg', false], ['dirt', 'dirt_color.jpg'],
     ['blades', 'blades.png'], ['birch', 'birch_color.jpg', true], ['birchN', 'birch_normal.jpg', false],
-    ['fire', 'fire.png'], ['smoke', 'smoke.png'], ['moss', 'moss_color.jpg'], ['mossMask', 'moss_mask.jpg', false],
+    ['fire', 'fire.png'], ['smoke', 'smoke.png']
   ].map(async ([k, f, srgb, rep]) => [k, await tex(f, srgb ?? true, rep)])));
 
   const rnd = seeded(z.seed ?? 5);
@@ -112,11 +112,8 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
     const D = W * 0.38;
     const v = i % 3;
     const panel = new THREE.MeshStandardMaterial({ map: T[`stele${v}`], normalMap: T[`stele${v}N`], normalScale: new THREE.Vector2(1.5, 1.5), roughness: 0.9 });
-    const sides = stoneMat.clone();
-    const mossH = 0.35 + lerp(1.0, 2.1, rnd()); // докуда поднимается мох (0.35 — колонна утоплена в землю)
-    addMoss(panel, T, mossH); addMoss(sides, T, mossH);
     const g = steleGeometry(W, broken ? lerp(6.5, 8, rnd()) : H, D, broken ? H : null, rnd);
-    const m = new THREE.Mesh(g, [panel, sides]);
+    const m = new THREE.Mesh(g, [panel, stoneMat]);
     const x = rx + Math.cos(a) * col.radius, zz = rz + Math.sin(a) * col.radius;
     m.position.set(x, -0.35, zz);
     m.rotation.order = 'YXZ';
@@ -572,42 +569,6 @@ function particles(n, map, blending, renderer) {
       });
       for (const k of ['position', 'aSize', 'aAlpha', 'aColor']) g.attributes[k].needsUpdate = true;
     },
-  };
-}
-
-// ================= мох на колоннах =================
-
-/**
- * Мох снизу колонны: поднимается до высоты mossH (в метрах от низа колонны) рваным краем,
- * заходит выше в борозды резьбы и трещины, лежит пятнами на верхних гранях (обломы, верх арки).
- * Где мох — камень матовый и рельеф мягче.
- */
-function addMoss(mat, T, mossH) {
-  mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uMossMask = { value: T.mossMask };
-    sh.uniforms.uMossColor = { value: T.moss };
-    sh.uniforms.uMossH = { value: mossH };
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vMossP; varying vec3 vMossN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMossP = position; vMossN = normal;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>
-        uniform sampler2D uMossMask, uMossColor; uniform float uMossH;
-        varying vec3 vMossP; varying vec3 vMossN;`)
-      .replace('#include <map_fragment>', `#include <map_fragment>
-        vec3 mAn = abs( normalize( vMossN ) );
-        vec2 mUv = mAn.y > max( mAn.x, mAn.z ) ? vMossP.xz : ( mAn.x > mAn.z ? vMossP.zy : vMossP.xy );
-        float mBig = texture2D( uMossMask, mUv * 0.32 ).r;          // большие пятна
-        float mSmall = texture2D( uMossMask, mUv * 1.9 + 0.37 ).r;  // рваный край
-        float mLum = dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
-        float mEdge = uMossH + ( mBig - 0.5 ) * 1.4 + ( mSmall - 0.5 ) * 0.5 + clamp( 0.32 - mLum, 0.0, 0.3 ) * 2.5; // в бороздах — выше
-        float mossAmt = 1.0 - smoothstep( mEdge - 0.12, mEdge + 0.12, vMossP.y );
-        mossAmt = max( mossAmt, smoothstep( 0.55, 0.9, normalize( vMossN ).y ) * smoothstep( 0.5, 0.62, mBig * 0.7 + mSmall * 0.3 ) );
-        mossAmt *= smoothstep( 0.18, 0.4, mSmall + mossAmt * 0.35 );
-        vec3 mCol = texture2D( uMossColor, mUv * 0.8 ).rgb;
-        diffuseColor.rgb = mix( diffuseColor.rgb, mCol * ( 0.9 + 0.35 * mSmall ), mossAmt );`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 1.0, mossAmt );')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize( mix( normal, nonPerturbedNormal, mossAmt * 0.6 ) );');
   };
 }
 
