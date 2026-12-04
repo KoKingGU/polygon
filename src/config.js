@@ -112,10 +112,31 @@ export const CONFIG = {
     },
     // Меч в правой руке (виден в бою). Кость ищется по имени.
     rootBone: 'root', // кость, которая едет в анимациях с root motion
-    sword: { bone: /^hand_r$/, length: 0.9, offset: [0, 0, 0], rotationDeg: [0, 0, 0] },
+    // Модель меча — src/engine/sword.js (изогнутый клинок); length — только для простого запасного меча.
+    // trail — след за клинком: виден от before с до попадания до after с после; life — как быстро тает, с.
+    // sparks — сколько искр при попадании.
+    sword: {
+      bone: /^hand_r$/, length: 0.9, offset: [0, 0, 0], rotationDeg: [0, 0, 0],
+      trail: { before: 0.2, after: 0.06, life: 0.2, color: '#6ff0de', opacity: 0.9 },
+      sparks: 18,
+    },
   },
 
   // Солнце: откуда светит (направление НА солнце) и тени.
+  // Звуки. volume — общая громкость (0 — без звука, 1 — громко). Файлы делает tools/sword/sounds.py.
+  // Звук включается после первого клика или клавиши (так требует браузер).
+  audio: {
+    volume: 0.7,
+    sounds: {
+      swing1: 'assets/sounds/sword/swing1.wav',   // свист: 1-й удар комбо
+      swing2: 'assets/sounds/sword/swing2.wav',   // 2-й
+      swing3: 'assets/sounds/sword/swing3.wav',   // 3-й и удар на бегу
+      hit: 'assets/sounds/sword/hit.wav',         // клинок попал по манекену
+      draw: 'assets/sounds/sword/draw.wav',       // достал меч
+      sheathe: 'assets/sounds/sword/sheathe.wav', // убрал меч
+    },
+  },
+
   sun: {
     direction: [0.696, 0.707, -0.123],
     shadows: true,

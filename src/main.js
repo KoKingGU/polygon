@@ -12,6 +12,9 @@ import {
   createTargetMarker, updateTargetMarker,
 } from './engine/world.js';
 import { CharacterView } from './engine/character.js';
+import { buildSword } from './engine/sword.js';
+import { BladeTrail, HitSparks } from './engine/effects.js';
+import { createAudio } from './engine/audio.js';
 import { CameraRig } from './engine/camera_rig.js';
 import { buildZones } from './engine/zones.js';
 import { createPost } from './engine/post.js';
@@ -40,14 +43,23 @@ async function start() {
   renderer.toneMappingExposure = L.exposure ?? 1;
   const loader = new GLTFLoader();
 
-  const [gltf, { boxes, enemies }, zones] = await Promise.all([
+  const [gltf, { boxes, enemies }, zones, blade] = await Promise.all([
     loader.loadAsync(bust(CONFIG.player.model)),
     buildObjects(objects, level.objects ?? [], loader, makeBox),
     zonesReady,
+    buildSword(renderer, bust, { sunDirection: L.sunDirection }).catch((e) => { console.warn('Меч не загрузился, будет простой', e); return null; }),
   ]);
   boxes.push(...zones.boxes);
-  const view = new CharacterView(gltf, CONFIG.player);
+  const view = new CharacterView(gltf, CONFIG.player, blade);
   scene.add(view.root);
+  // эффекты удара и звуки клинка
+  const swordCfg = CONFIG.player.sword ?? {}, trailCfg = swordCfg.trail ?? {};
+  const trail = new BladeTrail(trailCfg);
+  const sparks = new HitSparks(renderer);
+  scene.add(trail.mesh, sparks.object);
+  const audio = createAudio(CONFIG.audio?.sounds, CONFIG.audio?.volume ?? 0.7, bust);
+  const bladeA = new THREE.Vector3(), bladeB = new THREE.Vector3(), hitAt = new THREE.Vector3();
+  let lastSwing = 0, wasArmed = false, wasDead = false;
   const player = new PlayerLogic(CONFIG.player, level.spawn ?? [0, 0, 0], view.animLengths(), view.rootMotion);
   const marker = createTargetMarker(); // кружок под целью удара
   scene.add(marker);
@@ -65,7 +77,7 @@ async function start() {
     rig.resize(window.innerWidth / window.innerHeight);
   });
 
-  if (new URLSearchParams(location.search).has('debug')) window.game = { player, view, rig, enemies, scene, renderer, boxes, zones }; // для отладки в консоли
+  if (new URLSearchParams(location.search).has('debug')) window.game = { player, view, rig, enemies, scene, renderer, boxes, zones, trail, sparks, audio }; // для отладки в консоли
   ui.loading.remove();
   const clock = new THREE.Clock();
   let frames = 0, fpsTime = 0;
@@ -90,6 +102,27 @@ async function start() {
     zones.update(dt);
     updateTargetMarker(marker, player.target);
     view.sync(player, dt);
+
+    // ---- эффекты и звуки клинка ----
+    const hasBlade = view.bladeWorld(bladeA, bladeB);
+    const st = player.slashTime();
+    const slashing = hasBlade && st !== null && st >= -(trailCfg.before ?? 0.2) && st <= (trailCfg.after ?? 0.1);
+    trail.update(dt, slashing, bladeA, bladeB);
+    if (slashing && player.swingId !== lastSwing) { // начался взмах — свист
+      lastSwing = player.swingId;
+      audio.play(['swing1', 'swing2', 'swing3'][player.swing] ?? 'swing3');
+    }
+    for (const e of hits) { // попадание — искры со вспышкой и звук
+      const dx = player.pos.x - e.x, dz = player.pos.z - e.z, d = Math.hypot(dx, dz) || 1;
+      const y = Math.min(1.6, Math.max(0.8, (bladeA.y + bladeB.y) / 2));
+      hitAt.set(e.x + (dx / d) * 0.25, y, e.z + (dz / d) * 0.25);
+      sparks.burst(hitAt, { x: dx / d, z: dz / d }, swordCfg.sparks ?? 18);
+      audio.play('hit');
+    }
+    sparks.update(dt);
+    const dead = player.state === 'dead';
+    if (player.armed !== wasArmed && !dead && !wasDead) audio.play(player.armed ? 'draw' : 'sheathe', { volume: 0.8 });
+    wasArmed = player.armed; wasDead = dead;
 
     target.set(player.pos.x, player.pos.y, player.pos.z);
     rig.update(target, dt);

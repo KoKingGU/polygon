@@ -3,8 +3,8 @@
 import * as THREE from 'three';
 
 export class CharacterView {
-  /** gltf — результат GLTFLoader, cfg — CONFIG.player */
-  constructor(gltf, cfg) {
+  /** gltf — результат GLTFLoader, cfg — CONFIG.player, blade — готовый меч ({ group, base, tip }) или null */
+  constructor(gltf, cfg, blade = null) {
     this.cfg = cfg;
     this.root = new THREE.Group();          // поворот и положение персонажа
     this.model = gltf.scene;
@@ -47,7 +47,21 @@ export class CharacterView {
     }
     this.current = null;
 
-    this.sword = attachSword(this.model, cfg.sword);
+    this.sword = attachSword(this.model, cfg.sword, blade?.group);
+    // две точки на клинке (в осях меча) — для следа удара
+    const L = cfg.sword?.length ?? 0.9;
+    this.bladePts = blade ? { base: blade.base, tip: blade.tip }
+      : { base: new THREE.Vector3(0, 0.1 + L * 0.2, 0), tip: new THREE.Vector3(0, 0.1 + L * 0.7, 0) };
+  }
+
+  /** Точки клинка в мире (base — ближе к гарде, tip — острие). false — меча нет. */
+  bladeWorld(base, tip) {
+    if (!this.sword) return false;
+    const s = this.sword.children[0];
+    s.updateWorldMatrix(true, false);
+    base.copy(this.bladePts.base).applyMatrix4(s.matrixWorld);
+    tip.copy(this.bladePts.tip).applyMatrix4(s.matrixWorld);
+    return true;
   }
 
   /** Длины анимаций по действиям, с — нужны логике (когда кончается удар, кувырок…). */
@@ -125,9 +139,9 @@ function toLambert(m) {
 // ---------- Меч ----------
 
 /**
- * Простой меч из примитивов в правой руке, виден только в бою.
+ * Меч в правой руке, виден только в бою: готовая модель (model) или, если её нет, простой из примитивов.
  */
-function attachSword(model, cfg) {
+function attachSword(model, cfg, swordModel = null) {
   if (!cfg) return null;
   let bone = null;
   model.traverse((n) => { if (!bone && n.isBone && cfg.bone.test(n.name)) bone = n; });
@@ -147,7 +161,8 @@ function attachSword(model, cfg) {
     [new THREE.CylinderGeometry(0.018, 0.018, 0.16, 8), dark, 0],           // рукоять
     [new THREE.SphereGeometry(0.028, 8, 6), gold, -0.09],                   // навершие
   ];
-  for (const [geo, mat, y] of parts) {
+  if (swordModel) sword.add(swordModel);
+  else for (const [geo, mat, y] of parts) {
     const m = new THREE.Mesh(geo, mat);
     m.position.y = y;
     m.castShadow = true;

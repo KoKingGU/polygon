@@ -328,6 +328,7 @@ export class PlayerLogic {
     else aim = { x: Math.sin(this.facing), z: Math.cos(this.facing) };
     this.facing = Math.atan2(aim.x, aim.z);
     this.swing = i;
+    this.swingId = (this.swingId ?? 0) + 1; // номер взмаха — чтобы звук/след знали, что начался новый
     this.phase = 'swing';
     this.swingNext = false;
     this.hitDone = false;
@@ -379,6 +380,16 @@ export class PlayerLogic {
   _swingK() {
     const s = this._swingCfg();
     return (this.t * (s.speed ?? 1)) / this.len(s.anim);
+  }
+
+  /**
+   * Сколько секунд от момента попадания текущего удара (минус — ещё до него).
+   * null — сейчас не бьёт. Нужно для следа клинка и свиста.
+   */
+  slashTime() {
+    if (this.state !== 'attack') return null;
+    const s = this._swingCfg(), len = this.len(s.anim) / (s.speed ?? 1), tHit = s.hitAt * len;
+    return this.phase === 'swing' ? this.t - tHit : (len - tHit) + this.t;
   }
 
   _swingCfg() {

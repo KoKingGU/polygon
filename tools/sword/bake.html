@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Запекание текстур клинка</title>
+<p>Рисует текстуры изогнутого клинка и кладёт их в window.out (имя → dataURL). Сохраняет tools/sword/bake.py.</p>
+<script type="module">
+import * as T from '../ruins/proctex.js';
+
+const out = {};
+const save = (name, cv, type = 'image/jpeg', q = 0.92) => { out[name] = cv.toDataURL(type, q); };
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const mix = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+
+// ---------- клинок ----------
+// x — вдоль клинка (0 — у гарды, 1 — острие), y — поперёк: верх картинки (y = 0) — лезвие, низ — обух.
+// Раскладка поперёк (v = 1 − y/h): 0…0.04 — обух, 0.04…0.66 — плоскость, 0.66…1 — спуск к лезвию.
+{
+  const W = 2048, H = 256, N = T.makeNoise(1201), r = T.rng(1202);
+  const C = new Uint8ClampedArray(W * H * 4), R = new Uint8ClampedArray(W * H * 4), Hh = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const u = x / W, v = 1 - y / H, i = (y * W + x) * 4, j = y * W + x;
+    // шлифовка вдоль клинка: вытянутые полосы
+    const brush = N.n2(u * 7, v * 260) * 0.55 + N.n2(u * 23, v * 700) * 0.3 + N.n2(u * 60, v * 1400) * 0.15;
+    const cloud = N.fbm(u * 0.9, v * 0.12, 6, 4, false);
+    // линия закалки: волнистая светлая дымка над спуском к лезвию
+    const temper = 0.64 + 0.025 * Math.sin(u * 55 + N.n2(u * 9, 3.3) * 4) + N.n2(u * 30, 7.7) * 0.012;
+    const bevel = smooth(temper - 0.01, temper + 0.03, v);
+    const nioi = Math.exp(-(((v - temper) / 0.018) ** 2));
+    // дол (желобок) по плоскости
+    const fu = smooth(0.03, 0.06, u) * (1 - smooth(0.64, 0.72, u));
+    const fv = Math.max(0, 1 - Math.abs((v - 0.3) / 0.085));
+    const fuller = fu * smooth(0.0, 0.45, fv);
+    let base = 196 + brush * 16 + cloud * 18;          // светлая сталь
+    base = mix(base, 228 + brush * 10, bevel * 0.85);   // полированный спуск — светлее
+    base += nioi * 22;
+    base -= fuller * 14 + (v < 0.05 ? 18 : 0);          // в доле и на обухе — темнее
+    const tint = [0.97, 0.99, 1.03];                    // чуть холодная
+    C[i] = base * tint[0]; C[i + 1] = base * tint[1]; C[i + 2] = base * tint[2]; C[i + 3] = 255;
+    // шероховатость (G): спуск гладкий, плоскость матовее, дол ещё матовее
+    const rough = mix(0.34 + brush * 0.05 + cloud * 0.05, 0.13, bevel) + fuller * 0.06;
+    R[i] = R[i + 1] = R[i + 2] = clamp01(rough) * 255; R[i + 3] = 255;
+    Hh[j] = -fuller * 1.0 + brush * 0.015;
+  }
+  const color = T.putColor(C, W, H), rough = T.putColor(R, W, H);
+  // царапины — тонкие, почти вдоль клинка
+  for (const [cv, col, a] of [[color, '#f4f7fa', 0.22], [rough, '#9a9a9a', 0.35]]) {
+    const g = cv.getContext('2d'), rr = T.rng(1203);
+    g.lineCap = 'round';
+    for (let k = 0; k < 140; k++) {
+      const x = rr() * W, y = rr() * H, l = 20 + rr() * 120, ang = (rr() - 0.5) * 0.25;
+      g.globalAlpha = a * (0.3 + rr() * 0.7); g.strokeStyle = col; g.lineWidth = 0.6 + rr() * 0.8;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(ang) * l, y + Math.sin(ang) * l); g.stroke();
+    }
+    g.globalAlpha = 1;
+  }
+  save('blade_color.jpg', color); save('blade_rough.jpg', rough);
+  save('blade_normal.jpg', T.normalFromHeight(Hh, W, H, 6, false), 'image/jpeg', 0.95);
+}
+
+// ---------- обмотка рукояти: бирюзовые ленты крест-накрест, в ромбах — тёмная кожа ----------
+{
+  const S = 512, N = T.makeNoise(1301);
+  const C = new Uint8ClampedArray(S * S * 4), Hh = new Float32Array(S * S);
+  const teal = [26, 160, 150], tealHi = [96, 214, 198], tealLo = [12, 92, 90], skin = [44, 36, 32];
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S, i = (y * S + x) * 4, j = y * S + x;
+    // две системы диагональных лент: по 2 ленты на плитку
+    const a = ((u + v) * 2) % 1, b = ((u - v + 4) * 2) % 1;
+    const band = (t) => smooth(0.06, 0.14, t) * (1 - smooth(0.66, 0.74, t)); // 1 — на ленте
+    const ba = band(a), bb = band(b);
+    const over = Math.floor((u + v) * 2) % 2 === 0 ? ba >= bb : bb > ba;     // какая лента сверху
+    const on = Math.max(ba, bb);
+    const across = over ? a : b;                                           // поперёк ленты
+    const weave = Math.sin((over ? (u - v) : (u + v)) * S * 0.9) * 0.5 + 0.5; // нити ткани
+    const shade = 0.75 + 0.25 * Math.sin(clamp01((across - 0.1) / 0.6) * Math.PI); // выпуклая лента
+    const n = N.fbm(u, v, 8, 3) * 0.12;
+    let col = teal.map((c, k) => mix(tealLo[k], mix(c, tealHi[k], weave * 0.35), shade) * (1 + n));
+    const sk = skin.map((c) => c * (0.85 + N.fbm(u + 0.3, v, 40, 2) * 0.6));
+    col = col.map((c, k) => mix(sk[k], c, on));
+    C[i] = col[0]; C[i + 1] = col[1]; C[i + 2] = col[2]; C[i + 3] = 255;
+    Hh[j] = on * (0.6 + 0.4 * Math.sin(clamp01((across - 0.1) / 0.6) * Math.PI)) + weave * 0.05 * on + (over ? 0.15 * on : 0);
+  }
+  save('grip_color.jpg', T.putColor(C, S, S));
+  save('grip_normal.jpg', T.normalFromHeight(Hh, S, S, 5), 'image/jpeg', 0.95);
+}
+
+// ---------- лист гарды: сталь с гравированными жилками ----------
+// x — от основания листа (0) к кончику (1), y — поперёк (0.5 — средняя жилка).
+{
+  const S = 512, N = T.makeNoise(1401);
+  const mask = T.canvas(S), m = mask.getContext('2d');
+  m.fillStyle = '#000'; m.fillRect(0, 0, S, S);
+  m.strokeStyle = '#fff'; m.lineCap = 'round';
+  m.lineWidth = S * 0.022; m.beginPath(); m.moveTo(S * 0.02, S * 0.5); m.quadraticCurveTo(S * 0.5, S * 0.47, S * 0.97, S * 0.5); m.stroke();
+  m.lineWidth = S * 0.012;
+  for (let k = 1; k <= 6; k++) {
+    const x0 = S * (0.1 + k * 0.12);
+    for (const sgn of [-1, 1]) {
+      m.beginPath(); m.moveTo(x0, S * 0.5);
+      m.quadraticCurveTo(x0 + S * 0.08, S * (0.5 + sgn * 0.14), x0 + S * 0.16, S * (0.5 + sgn * (0.3 - k * 0.025)));
+      m.stroke();
+    }
+  }
+  const soft = T.canvas(S), s = soft.getContext('2d');
+  s.filter = 'blur(2px)'; s.drawImage(mask, 0, 0);
+  const M = s.getImageData(0, 0, S, S).data;
+  const C = new Uint8ClampedArray(S * S * 4), Hh = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S, i = (y * S + x) * 4, j = y * S + x, k = M[i] / 255;
+    const n = N.fbm(u, v, 5, 4) * 14 + N.n2(u * 120, v * 120) * 5;
+    const edge = smooth(0.32, 0.5, Math.abs(v - 0.5)) * 18;            // к краям — чуть темнее (патина)
+    let c = 200 + n - edge - k * 70;
+    C[i] = c * 0.98; C[i + 1] = c * 0.99; C[i + 2] = c * 1.02; C[i + 3] = 255;
+    Hh[j] = -k;
+  }
+  save('leaf_color.jpg', T.putColor(C, S, S));
+  save('leaf_normal.jpg', T.normalFromHeight(Hh, S, S, 7, false), 'image/jpeg', 0.95);
+}
+
+window.out = out;
+</script>
