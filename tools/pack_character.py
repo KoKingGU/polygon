@@ -5,12 +5,15 @@
   python3 tools/pack_character.py OUT.glb MODEL.glb ANIMS.txt ИСТОЧНИК1.glb [ИСТОЧНИК2.glb ...]
 
 ANIMS.txt — по одному имени анимации на строку (как в просмотрщике Quaternius). Анимация ищется
-по очереди в источниках. Кости сопоставляются по имени, поэтому модель и анимации должны быть
+по очереди в источниках. Взять из конкретного файла и переименовать:
+  Roll_RM = UAL1_Standard_RM.glb:Roll
+(версия с root motion лежит в отдельном *_RM.glb под тем же именем). Кости сопоставляются по имени, поэтому модель и анимации должны быть
 на одном скелете (у Quaternius — общий скелет UAL).
 
 Только стандартная библиотека Python, без установки пакетов.
 """
 import json
+import os
 import struct
 import sys
 
@@ -92,6 +95,7 @@ def main():
     want = [l.strip() for l in open(list_path, encoding="utf-8") if l.strip() and not l.startswith("#")]
     base, base_bin = read_glb(model_path)
     srcs = [read_glb(p) for p in sources]
+    names = [os.path.basename(p) for p in sources]
     assert not base.get("images"), "текстуры не поддерживаются (у манекена UAL их нет)"
 
     w = Writer()
@@ -114,17 +118,24 @@ def main():
 
     node_by_name = {n.get("name"): i for i, n in enumerate(j["nodes"])}
     dropped = 0
-    for name in want:
+    for line in want:
+        # «Новое = файл.glb:Клип» или просто «Клип»
+        name, src_file, clip = line, None, line
+        if "=" in line:
+            name, rhs = (x.strip() for x in line.split("=", 1))
+            src_file, clip = (x.strip() for x in rhs.rsplit(":", 1))
         found = None
-        for sj, sb in srcs:
+        for (sj, sb), fname in zip(srcs, names):
+            if src_file and fname != src_file:
+                continue
             for a in sj.get("animations", []):
-                if a["name"] == name:
+                if a["name"] == clip:
                     found = (sj, sb, a)
                     break
             if found:
                 break
         if not found:
-            sys.exit(f"Нет анимации: {name}")
+            sys.exit(f"Нет анимации: {line}")
         sj, sb, a = found
         samplers, channels = [], []
         for ch in a["channels"]:

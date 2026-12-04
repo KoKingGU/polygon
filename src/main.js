@@ -38,7 +38,7 @@ async function start() {
   ]);
   const view = new CharacterView(gltf, CONFIG.player);
   scene.add(view.root);
-  const player = new PlayerLogic(CONFIG.player, level.spawn ?? [0, 0, 0], view.animLengths());
+  const player = new PlayerLogic(CONFIG.player, level.spawn ?? [0, 0, 0], view.animLengths(), view.rootMotion);
 
   const rig = new CameraRig(CONFIG.camera, window.innerWidth / window.innerHeight);
   const input = new Input(window);

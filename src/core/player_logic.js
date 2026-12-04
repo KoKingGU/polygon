@@ -22,14 +22,28 @@ function lerpAngle(a, b, t) {
   return a + d * t;
 }
 
+/** Значение кривой root motion в момент t (линейно между ключами). */
+function sampleCurve(c, t) {
+  const n = c.t.length;
+  if (t <= c.t[0]) return [c.x[0], c.z[0]];
+  if (t >= c.t[n - 1]) return [c.x[n - 1], c.z[n - 1]];
+  let i = 1;
+  while (c.t[i] < t) i++;
+  const k = (t - c.t[i - 1]) / (c.t[i] - c.t[i - 1]);
+  return [c.x[i - 1] + (c.x[i] - c.x[i - 1]) * k, c.z[i - 1] + (c.z[i] - c.z[i - 1]) * k];
+}
+
 export class PlayerLogic {
   /**
    * @param cfg         CONFIG.player
    * @param spawn       [x, y, z]
    * @param animLengths { idle: 2.1, roll: 0.9, … } — длины анимаций, с
+   * @param rootMotion  { roll: { t:[], x:[], z:[] } } — движение из анимаций с root motion
+   *                    (сколько метров скелет проехал к моменту t; z — вперёд, x — влево)
    */
-  constructor(cfg, spawn, animLengths) {
+  constructor(cfg, spawn, animLengths, rootMotion = {}) {
     this.cfg = cfg;
+    this.rootMotion = rootMotion;
     this.spawn = spawn;
     this.len = (name) => animLengths[name] ?? 1;
     this.has = (name) => name in animLengths; // есть ли такая анимация в модели
@@ -115,14 +129,21 @@ export class PlayerLogic {
       const L = this.len('roll');
       const k = this.t / L;
       const r = c.roll;
-      // Скорость по синусу: 0 → пик → 0 за время качения; площадь под кривой = distance.
-      let v = 0;
-      if (k >= r.from && k <= r.to) {
-        const peak = (r.distance * Math.PI) / (2 * (r.to - r.from) * L);
-        v = peak * Math.sin((Math.PI * (k - r.from)) / (r.to - r.from));
+      const rm = this.rootMotion.roll;
+      if (rm) {
+        // Root motion: едем ровно так, как скелет в анимации (× scale).
+        const [x1, z1] = sampleCurve(rm, this.t);
+        const [x0, z0] = sampleCurve(rm, this.t - dt);
+        this._setLocalVel((x1 - x0) * r.scale / dt, (z1 - z0) * r.scale / dt);
+      } else {
+        // Анимация на месте: скорость по синусу 0 → пик → 0, площадь под кривой = distance.
+        let v = 0;
+        if (k >= r.from && k <= r.to) {
+          const peak = (r.distance * Math.PI) / (2 * (r.to - r.from) * L);
+          v = peak * Math.sin((Math.PI * (k - r.from)) / (r.to - r.from));
+        }
+        this._setLocalVel(0, v);
       }
-      this.vel.x = Math.sin(this.facing) * v;
-      this.vel.z = Math.cos(this.facing) * v;
       if (k >= 1) this._enter('move', null);
     } else if (this.state === 'attack') {
       const s = this.swing < 0 ? c.sprintAttack : c.combo[this.swing];
@@ -272,6 +293,13 @@ export class PlayerLogic {
   _animRate(name, v) {
     const base = this.cfg.animations[name]?.speed;
     return base ? clamp(v / base, 0.3, 3) : 1;
+  }
+
+  /** Скорость в осях персонажа: z — вперёд, x — влево. */
+  _setLocalVel(x, z) {
+    const s = Math.sin(this.facing), co = Math.cos(this.facing);
+    this.vel.x = x * co + z * s;
+    this.vel.z = -x * s + z * co;
   }
 
   /** Движение вперёд по взгляду (кувырок, рывок удара) или торможение (speed = 0). */

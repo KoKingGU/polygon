@@ -32,10 +32,11 @@ export const CONFIG = {
     lookAroundAfter: 8,  // через сколько секунд без дела сменить позу (lookAround), с
     respawnAfter: 3,     // через сколько секунд после смерти встать на старте, с
 
-    // Кувырок (пробел): анимация Roll сделана на месте, движение добавляет игра.
-    // from / to — в какой доле анимации герой катится по земле (по ней видно: нырок ~0.15,
-    // встаёт ~0.7), distance — сколько метров проезжает. Скорость плавно растёт и падает.
-    roll: { from: 0.12, to: 0.68, distance: 4.5 },
+    // Кувырок (пробел). Анимация Roll_RM с root motion: скелет сам едет вперёд (~5 м),
+    // и герой движется ровно так же. scale — во сколько раз дальше/ближе (1 — как в анимации).
+    // from / to / distance — только для анимации без root motion (на месте): тогда движение
+    // добавляет игра, плавно, в доле анимации [from, to], на distance метров.
+    roll: { scale: 1, from: 0.12, to: 0.68, distance: 4.5 },
 
     // Бой: враг ближе combatRange — достаём меч; после боя (врага нет рядом
     // и не бьём combatCooldown секунд) — убираем, когда герой остановится.
@@ -67,7 +68,7 @@ export const CONFIG = {
       sprint:       { clip: 'Sprint_Loop', speed: 9.0 },
       crouchIdle:   { clip: 'Crouch_Idle_Loop' },
       crouchMove:   { clip: 'Crouch_Fwd_Loop', speed: 1.0 },
-      roll:         { clip: 'Roll', loop: false },
+      roll:         { clip: 'Roll_RM', loop: false, rootMotion: true },
       death:        { clip: 'Death01', loop: false },
       swordIdle:    { clip: 'Sword_Idle' },
       attack1:      { clip: 'Sword_Regular_A', loop: false },
@@ -82,6 +83,7 @@ export const CONFIG = {
       // swordExit:   { clip: 'Sword_Exit', loop: false },
     },
     // Меч в правой руке (виден в бою). Кость ищется по имени.
+    rootBone: 'root', // кость, которая едет в анимациях с root motion
     sword: { bone: /^hand_r$/, length: 0.9, offset: [0, 0, 0], rotationDeg: [0, 0, 0] },
   },
 

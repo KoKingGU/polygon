@@ -78,7 +78,7 @@ vendor/three/           сам Three.js (r170)
 | lookAround | Idle_FoldArms_Loop | стоит без дела дольше 8 с |
 | jog / sprint | Jog_Fwd_Loop / Sprint_Loop | WASD / + Shift |
 | crouchIdle / crouchMove | Crouch_Idle_Loop / Crouch_Fwd_Loop | после C |
-| roll | Roll | пробел |
+| roll | Roll_RM (root motion) | пробел |
 | swordIdle | Sword_Idle | враг ближе 6 м |
 | attack1 → 2 → 3 | Sword_Regular_A → B → C | ЛКМ, комбо |
 | attack1Rec / attack2Rec | Sword_Regular_A_Rec / B_Rec | возврат в стойку, если не кликнул дальше |
@@ -89,14 +89,18 @@ vendor/three/           сам Three.js (r170)
 (или просто нет перехода). Логика их уже умеет: если появятся (платная версия), впиши их в `animations`
 (строки для sprintEnter и swordExit там закомментированы) и добавь в сборку.
 
+**Root motion.** Анимации, где скелет сам едет вперёд (`*_RM`, лежат в отдельных `UAL*_Standard_RM.glb`),
+подключаются с `rootMotion: true`: игра вынимает из них движение корневой кости и двигает героя ровно так же
+(с учётом стен). Сейчас так сделан кувырок.
+
 **Добавить анимацию:** впиши имя в `assets/characters/ual/animations.txt` и пересобери файл:
 
 ```bash
 python3 tools/pack_character.py assets/characters/ual/Character.glb UAL1_Standard.glb \
-  assets/characters/ual/animations.txt UAL1_Standard.glb UAL2_Standard.glb
+  assets/characters/ual/animations.txt UAL1_Standard.glb UAL1_Standard_RM.glb UAL2_Standard.glb
 ```
 
-(UAL1_Standard.glb и UAL2_Standard.glb — из архивов Quaternius, папка Unreal-Godot.)
+(файлы .glb — из архивов Quaternius, папка Unreal-Godot.)
 
 ## Если захочешь другой движок
 
