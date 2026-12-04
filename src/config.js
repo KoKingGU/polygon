@@ -78,7 +78,7 @@ export const CONFIG = {
     //   angleDeg — насколько враг может быть в стороне от направления (градусы в каждую сторону);
     //   idealDist — на каком расстоянии от центра врага герой стоит в момент попадания, м;
     //   maxPull — сильнее скольких метров не подтягивать; turnSpeed — как быстро доворачиваться.
-    targeting: { range: 6, angleDeg: 270, idealDist: 1.2, maxPull: 1.4, turnSpeed: 18 },
+    targeting: { range: 6, angleDeg: 270, idealDist: 1.2, maxPull: 0.7, turnSpeed: 18 },
     // Удар на бегу (ЛКМ во время спринта) — отдельная анимация.
     sprintAttack: { anim: 'sprintAttack', lunge: [0.0, 0.3, 6], hitAt: 0.27, cancelAt: 0.57 },
 
