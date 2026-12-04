@@ -32,7 +32,7 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
     ...[0, 1, 2].flatMap((i) => [[`stele${i}`, `stele${i}_color.jpg`], [`stele${i}N`, `stele${i}_normal.jpg`, false]]),
     ['grass', 'grass_color.jpg'], ['grassN', 'grass_normal.jpg', false], ['dirt', 'dirt_color.jpg'],
     ['blades', 'blades.png'], ['birch', 'birch_color.jpg', true], ['birchN', 'birch_normal.jpg', false],
-    ['fire', 'fire.png'], ['smoke', 'smoke.png']
+    ['fire', 'fire.png'], ['smoke', 'smoke.png', false], // дым — без пересчёта цвета, иначе темнеет
   ].map(async ([k, f, srgb, rep]) => [k, await tex(f, srgb ?? true, rep)])));
 
   const rnd = seeded(z.seed ?? 5);
@@ -526,8 +526,9 @@ function fireAndSmoke(T, renderer, at) {
       });
       smoke.step(dt, spawnSmoke, (p, k) => {
         p.vx *= 1 + dt * 0.1;
-        p.size = 0.7 + (1 - k) * 2.8; p.a = Math.min(1, (1 - k) * 4) * k * 0.55;
-        p.c.setRGB(0.3, 0.27, 0.25);
+        p.size = 0.7 + (1 - k) * 2.8; p.a = Math.min(1, (1 - k) * 4) * k * 0.4;
+        const g = 0.82 + (1 - k) * 0.12; // светло-серый, кверху светлее
+        p.c.setRGB(g, g * 0.98, g * 0.95);
       });
     },
   };
