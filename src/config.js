@@ -23,6 +23,9 @@ export const CONFIG = {
     model: 'assets/characters/ual/Character.glb', // модель + анимации Quaternius (UAL)
     scale: 1,
     radius: 0.35,       // радиус для столкновений, м
+    stepHeight: 0.45,   // на что можно шагнуть (камень, ступенька), м; выше — препятствие
+    stepUpSpeed: 4,     // как быстро поднимается на ступеньку, м/с
+    gravity: 20,        // как быстро опускается со ступеньки вниз, м/с²
     jogSpeed: 4.5,      // WASD
     sprintSpeed: 7.5,   // WASD + Shift
     crouchSpeed: 1.8,   // присев (C — переключатель)

@@ -170,9 +170,66 @@ export function carvedStone(w, h, seed, draw, opts = {}) {
     const ao = 1 - k * 0.3; // дно борозды чуть темнее — глубину дают свет и рельеф
     C[i] = mix(C[i], groove[0], k * 0.4) * ao; C[i + 1] = mix(C[i + 1], groove[1], k * 0.4) * ao; C[i + 2] = mix(C[i + 2], groove[2], k * 0.4) * ao;
   }
+  // трещины (opts.cracks рисует их белым): узкие, глубже резьбы и темнее
+  if (opts.cracks) {
+    const cm = canvas(w, h), c2 = cm.getContext('2d');
+    c2.fillStyle = '#000'; c2.fillRect(0, 0, w, h); c2.strokeStyle = '#fff';
+    opts.cracks(c2, w, h, rng(seed + 11));
+    const cs = canvas(w, h), c3 = cs.getContext('2d');
+    c3.filter = `blur(${Math.max(1, w / 600)}px)`; c3.drawImage(cm, 0, 0);
+    const K = c3.getImageData(0, 0, w, h).data, dark = hex('#3a2f28');
+    for (let i = 0, j = 0; j < H.length; i += 4, j++) {
+      const k = K[i] / 255;
+      if (k <= 0) continue;
+      H[j] -= k * depth * 1.3;
+      C[i] = mix(C[i], dark[0], k * 0.85); C[i + 1] = mix(C[i + 1], dark[1], k * 0.85); C[i + 2] = mix(C[i + 2], dark[2], k * 0.85);
+    }
+  }
   const color = putColor(C, w, h);
   paintStrokes(color.getContext('2d'), w, h, seed + 3, ['#efe6d4', '#a9a3b8', '#c3b59c'], (w * h) / 1400, [w / 70, w / 22], [w / 400, w / 150], [0.03, 0.1], false);
   return { color, normal: normalFromHeight(H, w, h, opts.normal ?? 7, false) };
+}
+
+/** Ветвистые трещины: from(x, y, угол, длина, толщина). Каждый отрезок тоньше предыдущего. */
+export function drawCracks(m, w, r, list) {
+  m.lineCap = 'round';
+  const crack = (x, y, ang, len, lw, depth) => {
+    const dir = ang; let done = 0;
+    while (done < len) {
+      const step = w * (0.025 + r() * 0.035);             // угловатые отрезки разной длины
+      ang = dir + (r() - 0.5) * 1.1;                      // излом, но общее направление держится
+      const nx = x + Math.cos(ang) * step, ny = y + Math.sin(ang) * step;
+      m.lineWidth = Math.max(1, lw * (1 - (done / len) * 0.55));
+      m.beginPath(); m.moveTo(x, y); m.lineTo(nx, ny); m.stroke();
+      x = nx; y = ny; done += step;
+      if (depth < 1 && r() < 0.12) crack(x, y, dir + (r() < 0.5 ? -1 : 1) * (0.6 + r() * 0.5), (len - done) * (0.3 + r() * 0.3), lw * 0.65, depth + 1);
+    }
+  };
+  for (const c of list) crack(...c, 0);
+}
+
+// ---------- мох ----------
+
+/** Мох: { color — плитка мха (кочки, светлые верхушки, жёлтый лишайник), mask — пятна (где мох гуще) }. */
+export function mossTile(S, seed) {
+  const N = makeNoise(seed);
+  const dark = hex('#283010'), base = hex('#4e5d24'), light = hex('#8b983d'), lich = hex('#c4a948');
+  const C = new Uint8ClampedArray(S * S * 4), Mk = new Float32Array(S * S);
+  let lo = 1e9, hi = -1e9;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S, j = y * S + x, i = j * 4;
+    const m = N.fbm(u, v, 3, 6); Mk[j] = m; lo = Math.min(lo, m); hi = Math.max(hi, m);
+    const clump = N.fbm(u + 0.3, v + 0.7, 20, 4), fine = N.fbm(u + 0.1, v + 0.2, 80, 2);
+    let col = mixC(dark, base, clamp01(0.55 + clump * 1.8));
+    col = mixC(col, light, clamp01(clump * 2.4 + fine * 0.9 - 0.2));
+    col = mixC(col, lich, clamp01((N.fbm(u + 0.9, v + 0.4, 10, 3) - 0.3) * 8) * 0.55);
+    const k = 0.9 + fine * 0.25;
+    C[i] = col[0] * k; C[i + 1] = col[1] * k; C[i + 2] = col[2] * k; C[i + 3] = 255;
+  }
+  const mask = canvas(S), mc = mask.getContext('2d'), img = mc.createImageData(S, S);
+  for (let j = 0; j < S * S; j++) { const g = ((Mk[j] - lo) / (hi - lo)) * 255; img.data[j * 4] = img.data[j * 4 + 1] = img.data[j * 4 + 2] = g; img.data[j * 4 + 3] = 255; }
+  mc.putImageData(img, 0, 0);
+  return { color: putColor(C, S, S), mask };
 }
 
 // ---------- трава, земля ----------

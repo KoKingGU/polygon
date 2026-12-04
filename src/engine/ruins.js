@@ -7,11 +7,14 @@
 
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { makePolygon } from '../core/collision.js';
+import { CONFIG } from '../config.js';
 
 const DIR = 'assets/textures/ruins/';
 
 /**
- * @returns { boxes, update(dt) } — прямоугольники столкновений и обновление (ветер, огонь, дым).
+ * @returns { boxes, walk, update(dt) } — препятствия (точная форма предметов на высоте тела),
+ *          меши, на которые можно встать (круг, блоки, камни), и обновление (ветер, огонь, дым).
  */
 export async function buildRuins(scene, z, makeBox, bust, renderer) {
   const loader = new THREE.TextureLoader();
@@ -29,7 +32,7 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
     ...[0, 1, 2].flatMap((i) => [[`stele${i}`, `stele${i}_color.jpg`], [`stele${i}N`, `stele${i}_normal.jpg`, false]]),
     ['grass', 'grass_color.jpg'], ['grassN', 'grass_normal.jpg', false], ['dirt', 'dirt_color.jpg'],
     ['blades', 'blades.png'], ['birch', 'birch_color.jpg', true], ['birchN', 'birch_normal.jpg', false],
-    ['fire', 'fire.png'], ['smoke', 'smoke.png'],
+    ['fire', 'fire.png'], ['smoke', 'smoke.png'], ['moss', 'moss_color.jpg'], ['mossMask', 'moss_mask.jpg', false],
   ].map(async ([k, f, srgb, rep]) => [k, await tex(f, srgb ?? true, rep)])));
 
   const rnd = seeded(z.seed ?? 5);
@@ -37,7 +40,21 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
   const group = new THREE.Group(); group.name = `zone:${z.id}`;
   scene.add(group);
   const boxes = [];
+  const walk = [];   // на это можно встать (высота под ногами)
   const updaters = [];
+  // Препятствие по настоящей форме: точки предмета на высоте тела (выше ступеньки и ниже 2.2 м),
+  // их выпуклая оболочка сверху. Ниже ступеньки — можно встать (walk).
+  const STEP = CONFIG.player.stepHeight ?? 0.45;
+  const solid = (points) => { const p = makePolygon(points); if (p) boxes.push(p); };
+  const bodyPoints = (g, matrix = null) => {
+    const P = g.attributes.position, v = new THREE.Vector3(), out = [];
+    for (let i = 0; i < P.count; i++) {
+      v.fromBufferAttribute(P, i); if (matrix) v.applyMatrix4(matrix);
+      if (v.y > STEP && v.y < 2.2) out.push([v.x, v.z]);
+    }
+    return out;
+  };
+  const rock = (mesh) => { mesh.updateMatrix(); walk.push(mesh); solid(bodyPoints(mesh.geometry, mesh.matrix)); };
   const stoneMat = new THREE.MeshStandardMaterial({ map: T.stone, normalMap: T.stoneN, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.92 });
 
   // ---------- земля ----------
@@ -58,7 +75,7 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
     const disc = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 1.02, 0.3, 128, 1),
       [stoneMat, new THREE.MeshStandardMaterial({ map: T.disc, normalMap: T.discN, normalScale: new THREE.Vector2(1.6, 1.6), roughness: 0.88 }), stoneMat]);
     disc.position.set(rx, 0.0, rz); disc.rotation.y = rnd() * 6;
-    disc.receiveShadow = true; group.add(disc);
+    disc.receiveShadow = true; group.add(disc); walk.push(disc);
     // кольцо из отдельных блоков; несколько выпали, некоторые сдвинуты
     const blocks = [];
     const n = 22;
@@ -78,6 +95,7 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
       g.applyMatrix4(m);
       blocks.push(g);
     }
+    for (const g of blocks) walk.push(new THREE.Mesh(g)); // каждый блок отдельно — для высоты под ногами
     const ringMesh = new THREE.Mesh(mergeGeometries(blocks, false), stoneMat);
     ringMesh.castShadow = ringMesh.receiveShadow = true;
     group.add(ringMesh);
@@ -94,8 +112,11 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
     const D = W * 0.38;
     const v = i % 3;
     const panel = new THREE.MeshStandardMaterial({ map: T[`stele${v}`], normalMap: T[`stele${v}N`], normalScale: new THREE.Vector2(1.5, 1.5), roughness: 0.9 });
+    const sides = stoneMat.clone();
+    const mossH = 0.35 + lerp(1.0, 2.1, rnd()); // докуда поднимается мох (0.35 — колонна утоплена в землю)
+    addMoss(panel, T, mossH); addMoss(sides, T, mossH);
     const g = steleGeometry(W, broken ? lerp(6.5, 8, rnd()) : H, D, broken ? H : null, rnd);
-    const m = new THREE.Mesh(g, [panel, stoneMat]);
+    const m = new THREE.Mesh(g, [panel, sides]);
     const x = rx + Math.cos(a) * col.radius, zz = rz + Math.sin(a) * col.radius;
     m.position.set(x, -0.35, zz);
     m.rotation.order = 'YXZ';
@@ -103,11 +124,17 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
     if (rnd() < 0.55) { m.rotation.x = (rnd() - 0.5) * 0.14; m.rotation.z = (rnd() - 0.5) * 0.12; } // наклон
     m.castShadow = m.receiveShadow = true;
     group.add(m);
-    boxes.push(makeBox(x, zz, W * 0.95, W * 0.95));
+    // столкновение — точный повёрнутый (и наклонённый) прямоугольник колонны на высоте тела
+    m.updateMatrix();
+    const hw = W / 2 + 0.07, hd = D / 2 + 0.07, pts = [];
+    for (const yl of [STEP + 0.35, 2.2 + 0.35]) for (const [px, pz] of [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]]) {
+      const v = new THREE.Vector3(px, yl, pz).applyMatrix4(m.matrix); pts.push([v.x, v.z]);
+    }
+    solid(pts);
     // обломки у основания
     for (let k = 0; k < (broken ? 6 : 2); k++) {
       const s = broken ? 0.35 + rnd() * 0.5 : 0.2 + rnd() * 0.3;
-      addBoulder(group, stoneMat, N, rnd, x + (rnd() - 0.5) * W * 1.8, zz + (rnd() - 0.5) * W * 1.8, s);
+      rock(addBoulder(group, stoneMat, N, rnd, x + (rnd() - 0.5) * W * 1.8, zz + (rnd() - 0.5) * W * 1.8, s));
     }
   });
 
@@ -122,6 +149,7 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
         const t = (k + 0.5) / n, bx = lerp(x0, x1, t), bz = lerp(z0, z1, t);
         const rows = Math.max(0, Math.round((wall.height ?? 2.2) / 0.7 * (0.3 + 0.7 * Math.abs(N(bx * 0.3, 1, bz * 0.3) * 1.6))));
         if (rnd() < 0.15) continue; // провал в стене
+        const stack = [];
         for (let r = 0; r < Math.max(1, rows); r++) {
           if (r > 0 && rnd() < 0.18) break;
           const g = blockGeometry(1.2, 0.62, 0.85, N, rnd);
@@ -129,9 +157,9 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
           const m = new THREE.Matrix4().makeRotationY(-ang + (rnd() - 0.5) * 0.12)
             .setPosition(bx + Math.cos(ang) * off, 0.29 + r * 0.6, bz + Math.sin(ang) * off);
           g.applyMatrix4(m);
-          blocks.push(g);
+          blocks.push(g); stack.push(...bodyPoints(g));
         }
-        boxes.push(makeBox(bx, bz, 1.25, 1.25));
+        solid(stack);
       }
     }
     if (blocks.length) {
@@ -142,8 +170,7 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
 
   // ---------- валуны ----------
   for (const [bx, bz, s] of z.boulders ?? []) {
-    addBoulder(group, stoneMat, N, rnd, bx, bz, s);
-    if (s > 0.8) boxes.push(makeBox(bx, bz, s * 1.6, s * 1.6));
+    rock(addBoulder(group, stoneMat, N, rnd, bx, bz, s));
   }
 
   // ---------- красные деревья, кусты ----------
@@ -152,7 +179,7 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
     const t = flameTree(th ?? 8, rnd, N);
     t.trunk.translate(tx, 0, tz); t.crown.translate(tx, 0, tz);
     trunks.push(t.trunk); crowns.push(t.crown);
-    boxes.push(makeBox(tx, tz, 0.9, 0.9));
+    solid(bodyPoints(t.trunk));
   }
   for (const [bx, bz, s] of z.bushes ?? []) {
     const b = blob(N, rnd, 3, 0.35); b.scale(s, s * 0.8, s); b.translate(bx, s * 0.55, bz);
@@ -178,6 +205,12 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
   group.add(grass.mesh);
   updaters.push(grass.update);
 
+  // ---------- летающие лепестки и пылинки вокруг колонн ----------
+  if (z.petals !== false) {
+    const pt = petalsAndDust(new THREE.Vector3(rx, 0, rz), col.radius + 5, z.petals?.count ?? 200, rnd, renderer);
+    group.add(pt.points); updaters.push(pt.update);
+  }
+
   // ---------- жаровня ----------
   if (z.brazier) {
     const [fx, fz] = z.brazier;
@@ -186,13 +219,13 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
     ].map(([r, y]) => new THREE.Vector2(r, y)), 32);
     const m = new THREE.Mesh(g, stoneMat); m.position.set(fx, 0, fz);
     m.castShadow = m.receiveShadow = true; group.add(m);
-    boxes.push(makeBox(fx, fz, 1.4, 1.4));
+    solid(bodyPoints(g).map(([x, zz]) => [x + fx, zz + fz]));
     const fire = fireAndSmoke(T, renderer, new THREE.Vector3(fx, 1.25, fz));
     group.add(fire.object);
     updaters.push(fire.update);
   }
 
-  return { boxes, update: (dt) => { for (const u of updaters) u(dt); } };
+  return { boxes, walk, update: (dt) => { for (const u of updaters) u(dt); } };
 }
 
 // ================= земля =================
@@ -293,6 +326,7 @@ function addBoulder(group, mat, N, rnd, x, z, s) {
   boxUV(g);
   const m = new THREE.Mesh(g, mat); m.position.set(x, s * 0.2, z);
   m.castShadow = m.receiveShadow = true; group.add(m);
+  return m;
 }
 
 /** Неровный шар (камень, крона, куст). */
@@ -537,6 +571,121 @@ function particles(n, map, blending, renderer) {
         size[i] = p.size; alpha[i] = p.a; col[i * 3] = p.c.r; col[i * 3 + 1] = p.c.g; col[i * 3 + 2] = p.c.b;
       });
       for (const k of ['position', 'aSize', 'aAlpha', 'aColor']) g.attributes[k].needsUpdate = true;
+    },
+  };
+}
+
+// ================= мох на колоннах =================
+
+/**
+ * Мох снизу колонны: поднимается до высоты mossH (в метрах от низа колонны) рваным краем,
+ * заходит выше в борозды резьбы и трещины, лежит пятнами на верхних гранях (обломы, верх арки).
+ * Где мох — камень матовый и рельеф мягче.
+ */
+function addMoss(mat, T, mossH) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uMossMask = { value: T.mossMask };
+    sh.uniforms.uMossColor = { value: T.moss };
+    sh.uniforms.uMossH = { value: mossH };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMossP; varying vec3 vMossN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMossP = position; vMossN = normal;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D uMossMask, uMossColor; uniform float uMossH;
+        varying vec3 vMossP; varying vec3 vMossN;`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        vec3 mAn = abs( normalize( vMossN ) );
+        vec2 mUv = mAn.y > max( mAn.x, mAn.z ) ? vMossP.xz : ( mAn.x > mAn.z ? vMossP.zy : vMossP.xy );
+        float mBig = texture2D( uMossMask, mUv * 0.32 ).r;          // большие пятна
+        float mSmall = texture2D( uMossMask, mUv * 1.9 + 0.37 ).r;  // рваный край
+        float mLum = dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
+        float mEdge = uMossH + ( mBig - 0.5 ) * 1.4 + ( mSmall - 0.5 ) * 0.5 + clamp( 0.32 - mLum, 0.0, 0.3 ) * 2.5; // в бороздах — выше
+        float mossAmt = 1.0 - smoothstep( mEdge - 0.12, mEdge + 0.12, vMossP.y );
+        mossAmt = max( mossAmt, smoothstep( 0.55, 0.9, normalize( vMossN ).y ) * smoothstep( 0.5, 0.62, mBig * 0.7 + mSmall * 0.3 ) );
+        mossAmt *= smoothstep( 0.18, 0.4, mSmall + mossAmt * 0.35 );
+        vec3 mCol = texture2D( uMossColor, mUv * 0.8 ).rgb;
+        diffuseColor.rgb = mix( diffuseColor.rgb, mCol * ( 0.9 + 0.35 * mSmall ), mossAmt );`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 1.0, mossAmt );')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize( mix( normal, nonPerturbedNormal, mossAmt * 0.6 ) );');
+  };
+}
+
+// ================= лепестки и пылинки =================
+
+/**
+ * Оранжевые лепестки (кувыркаются) и светлые пылинки: ветер несёт их по кругу вокруг center
+ * в радиусе R, у края круга и у земли/вверху они плавно исчезают. Всё движение — в шейдере.
+ */
+function petalsAndDust(center, R, count, rnd, renderer) {
+  const nPetal = Math.round(count * 0.7);
+  const pos = new Float32Array(count * 3), seed = new Float32Array(count * 4), col = new Float32Array(count * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < count; i++) {
+    const petal = i < nPetal;
+    pos[i * 3] = (rnd() * 2 - 1) * R; pos[i * 3 + 1] = 0.2 + rnd() * 5; pos[i * 3 + 2] = (rnd() * 2 - 1) * R;
+    seed[i * 4] = rnd(); seed[i * 4 + 1] = rnd();
+    seed[i * 4 + 2] = petal ? 0.15 + rnd() * 0.1 : 0.04 + rnd() * 0.04; // размер, м
+    seed[i * 4 + 3] = petal ? 1 : 0;
+    if (petal) c.setHSL(0.015 + rnd() * 0.075, 0.85, 0.42 + rnd() * 0.14);
+    else c.setRGB(1, 0.86, 0.62);
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
+  g.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uScale: { value: 1 }, uR: { value: R }, uCenter: { value: center }, uWind: { value: new THREE.Vector2(0.55, 0.22) } },
+    vertexShader: `attribute vec4 aSeed; attribute vec3 aColor;
+      uniform float uTime, uScale, uR; uniform vec3 uCenter; uniform vec2 uWind;
+      varying vec3 vC; varying float vA, vKind, vSpin, vFlip;
+      void main(){
+        float sp = mix( 0.6, 1.0, aSeed.x ), t = uTime + aSeed.y * 100.0;
+        vec3 p = position;
+        p.xz += uWind * sp * uTime + vec2( sin( t * 0.8 + aSeed.y * 6.28 ), cos( t * 0.63 + aSeed.y * 4.1 ) ) * 0.7; // ветер + кружение
+        p.y += sin( t * 1.1 ) * 0.25 - 0.16 * sp * uTime * aSeed.w;                                             // лепестки медленно падают
+        p.xz = mod( p.xz + uR, 2.0 * uR ) - uR;
+        p.y = 0.2 + mod( p.y - 0.2, 5.0 );
+        vA = ( 1.0 - smoothstep( uR * 0.72, uR * 0.98, length( p.xz ) ) ) * smoothstep( 0.2, 0.7, p.y ) * ( 1.0 - smoothstep( 4.3, 5.2, p.y ) );
+        vec4 mv = modelViewMatrix * vec4( p + uCenter, 1.0 );
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = aSeed.z * uScale / -mv.z;
+        vC = aColor; vKind = aSeed.w;
+        vSpin = t * ( 1.2 + aSeed.x * 2.0 ); vFlip = cos( t * ( 1.8 + aSeed.x * 2.5 ) );
+      }`,
+    fragmentShader: `varying vec3 vC; varying float vA, vKind, vSpin, vFlip;
+      void main(){
+        vec2 q = gl_PointCoord - 0.5;
+        float a; vec3 col = vC;
+        if ( vKind > 0.5 ) {               // лепесток: капля, крутится и переворачивается
+          float cs = cos( vSpin ), sn = sin( vSpin );
+          q = mat2( cs, -sn, sn, cs ) * q;
+          q.x /= max( abs( vFlip ), 0.2 );
+          float d = length( vec2( q.x * 2.3, q.y * 1.2 + q.x * q.x * 2.0 ) );
+          a = 1.0 - smoothstep( 0.4, 0.5, d );
+          col *= ( 0.7 + 0.3 * abs( vFlip ) ) * ( 1.1 - 0.4 * d );
+        } else {                           // пылинка: мягкая светлая точка
+          float d = length( q ) * 2.0;
+          a = exp( -d * d * 5.0 ) * 0.75;
+        }
+        a *= vA;
+        if ( a < 0.02 ) discard;
+        gl_FragColor = vec4( col, a );
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    transparent: true, depthWrite: false,
+  });
+  const points = new THREE.Points(g, mat);
+  points.frustumCulled = false;
+  const size = new THREE.Vector2();
+  return {
+    points,
+    update(dt) {
+      mat.uniforms.uTime.value = (mat.uniforms.uTime.value + dt) % 10000;
+      renderer.getDrawingBufferSize(size);
+      mat.uniforms.uScale.value = size.y * 0.866; // высота кадра / (2·tg(fov/2)) при fov 60°
     },
   };
 }

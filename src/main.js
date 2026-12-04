@@ -65,7 +65,7 @@ async function start() {
     rig.resize(window.innerWidth / window.innerHeight);
   });
 
-  if (new URLSearchParams(location.search).has('debug')) window.game = { player, view, rig, enemies, scene, renderer }; // для отладки в консоли
+  if (new URLSearchParams(location.search).has('debug')) window.game = { player, view, rig, enemies, scene, renderer, boxes, zones }; // для отладки в консоли
   ui.loading.remove();
   const clock = new THREE.Clock();
   let frames = 0, fpsTime = 0;
@@ -84,7 +84,7 @@ async function start() {
       attack: input.justPressed('attack'),
       die: input.justPressed('die'),
       aimAtCamera: true,
-    }, { boxes, enemies });
+    }, { boxes, enemies, groundHeight: zones.groundHeight });
     for (const e of hits) hitDummy(e, player.pos.x, player.pos.z);
     updateDummies(enemies, dt);
     zones.update(dt);

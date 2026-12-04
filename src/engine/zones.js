@@ -6,21 +6,23 @@
 
 import * as THREE from 'three';
 import { buildRuins } from './ruins.js';
+import { createGroundHeight } from './ground_height.js';
 
 /**
- * Строит локации. Возвращает { boxes — столкновения, update(dt) — анимация (ветер, огонь…) }.
+ * Строит локации. Возвращает { boxes — столкновения, groundHeight(x, z, maxY) — высота под ногами,
+ * update(dt) — анимация (ветер, огонь…) }.
  * bust — добавляет к адресу файла метку версии; renderer — нужен для частиц и качества текстур.
  */
 export async function buildZones(scene, zones = [], makeBox, bust = (u) => u, renderer = null) {
-  const boxes = [], updaters = [];
+  const boxes = [], updaters = [], walk = [];
   for (const z of zones) {
     if (z.type === 'forest') scene.add(forestGround(z));
     else if (z.type === 'ruins') {
       const r = await buildRuins(scene, z, makeBox, bust, renderer);
-      boxes.push(...r.boxes); updaters.push(r.update);
+      boxes.push(...r.boxes); walk.push(...(r.walk ?? [])); updaters.push(r.update);
     } else console.warn('Неизвестный тип локации', z);
   }
-  return { boxes, update: (dt) => { for (const u of updaters) u(dt); } };
+  return { boxes, groundHeight: createGroundHeight(walk), update: (dt) => { for (const u of updaters) u(dt); } };
 }
 
 // ---------- Земля леса ----------

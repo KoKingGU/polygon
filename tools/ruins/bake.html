@@ -56,7 +56,12 @@ function steleDesign(variant) {
   };
 }
 for (let v = 0; v < 3; v++) {
-  const s = T.carvedStone(SW, SH, 200 + v * 17, steleDesign(v), { freq: 2.2, depth: 1.0, normal: 9 });
+  // трещины в нижней части: снизу вверх и от боковых краёв
+  const cracks = (m, w, h, r) => T.drawCracks(m, w, r, [
+    ...[0, 1, 2].map(() => [w * (0.12 + r() * 0.76), h, -Math.PI / 2 + (r() - 0.5) * 0.9, h * (0.1 + r() * 0.2), w * 0.011]),
+    ...[0, 1].map(() => { const left = r() < 0.5; return [left ? 0 : w, h * (0.62 + r() * 0.3), (left ? 0 : Math.PI) + (r() - 0.5) * 0.9, w * (0.3 + r() * 0.35), w * 0.009]; }),
+  ]);
+  const s = T.carvedStone(SW, SH, 200 + v * 17, steleDesign(v), { freq: 2.2, depth: 1.0, normal: 9, cracks });
   save(`stele${v}_color.jpg`, s.color); save(`stele${v}_normal.jpg`, s.normal, 'image/jpeg', 0.95);
 }
 
@@ -104,6 +109,10 @@ const disc = T.carvedStone(DS, DS, 333, (m, w, h, r) => {
   }
 }, { light: '#e8dfcb', mid: '#c9bfac', shade: '#9997ad', freq: 3, depth: 1.1, normal: 12, lichenAmount: 0.35 });
 save('disc_color.jpg', disc.color); save('disc_normal.jpg', disc.normal, 'image/jpeg', 0.95);
+
+// ---------- мох (низ колонн) ----------
+const moss = T.mossTile(512, 901);
+save('moss_color.jpg', moss.color); save('moss_mask.jpg', moss.mask);
 
 // ---------- земля ----------
 const grass = T.groundTile(1024, 501, 'grass');
