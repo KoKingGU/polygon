@@ -23,6 +23,8 @@
 
 Конец кувырка и ударов можно прервать: бегом (WASD), кувырком или новым ударом. До момента попадания удар не прерывается.
 С какого момента можно прерывать — `cancelAt` / `recCancelAt` в `src/config.js`.
+Пробел в конце рывка кувырка — второй кувырок подряд (быстрее, сразу с нырка); третьего подряд нет.
+Удар или пробел, нажатые чуть раньше времени (до 0,2 с), запоминаются и срабатывают сами (`inputBuffer`).
 
 Подойди к манекену ближе 6 м — герой достаёт меч и встаёт в стойку. По манекену можно бить: он качается и краснеет.
 Отойди и постой 3 секунды — герой убирает меч.
@@ -81,7 +83,7 @@ vendor/three/           сам Three.js (r170)
 | lookAround | Idle_FoldArms_Loop | стоит без дела дольше 8 с |
 | jog / sprint | Jog_Fwd_Loop / Sprint_Loop | WASD / + Shift |
 | crouchIdle / crouchMove | Crouch_Idle_Loop / Crouch_Fwd_Loop | после C |
-| roll | Roll_RM (root motion) | пробел |
+| roll / roll2 | Roll_RM (root motion) | пробел / второй подряд (×1.3, с нырка) |
 | swordIdle | Sword_Idle | враг ближе 6 м |
 | attack1 → 2 → 3 | Sword_Regular_A → B → C (root motion) | ЛКМ, комбо |
 | attack1Rec / attack2Rec | Sword_Regular_A_Rec / B_Rec (root motion) | возврат в стойку, если не кликнул дальше |

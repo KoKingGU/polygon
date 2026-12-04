@@ -37,7 +37,13 @@ export const CONFIG = {
     // from / to / distance — только для анимации без root motion (на месте): тогда движение
     // добавляет игра, плавно, в доле анимации [from, to], на distance метров.
     // cancelAt — с какой доли анимации кувырок можно прервать (бег, удар): герой уже не едет, а встаёт.
-    roll: { scale: 1, cancelAt: 0.63, from: 0.12, to: 0.68, distance: 4.5 },
+    // chain — второй кувырок подряд (пробел в конце рывка первого): тот же кувырок, но speed раз
+    // быстрее и сразу с нырка (startAt — с какой доли анимации, пропуская присед перед прыжком).
+    // Третьего подряд нет: следующий — только когда второй закончится.
+    roll: { scale: 1, cancelAt: 0.63, chain: { speed: 1.3, startAt: 0.2 }, from: 0.12, to: 0.68, distance: 4.5 },
+    // Запоминание нажатий: удар или кувырок, нажатые до 0.2 с раньше, чем их можно сделать,
+    // срабатывают сами, как только станет можно.
+    inputBuffer: 0.2,
 
     // Бой: враг ближе combatRange — достаём меч; после боя (врага нет рядом
     // и не бьём combatCooldown секунд) — убираем, когда герой остановится.
@@ -78,6 +84,7 @@ export const CONFIG = {
       crouchIdle:   { clip: 'Crouch_Idle_Loop' },
       crouchMove:   { clip: 'Crouch_Fwd_Loop', speed: 1.0 },
       roll:         { clip: 'Roll_RM', loop: false, rootMotion: true },
+      roll2:        { clip: 'Roll_RM', loop: false, rootMotion: true }, // второй кувырок подряд
       death:        { clip: 'Death01', loop: false },
       swordIdle:    { clip: 'Sword_Idle' },
       attack1:      { clip: 'Sword_Regular_A_RM', loop: false, rootMotion: true },

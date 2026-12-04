@@ -63,11 +63,12 @@ export class CharacterView {
     this.root.rotation.y = logic.facing;
     if (this.sword) this.sword.visible = logic.armed;
 
-    const { name, speed, restart } = logic.anim;
+    const { name, speed, restart, startAt } = logic.anim;
     const next = this.actions[name] ?? this.actions.idle;
     if (next && (next !== this.current || restart)) {
       const fade = logic.state === 'attack' || logic.state === 'roll' ? 0.08 : 0.18;
       next.reset().play();
+      if (restart && startAt) next.time = startAt;
       if (this.current && this.current !== next) next.crossFadeFrom(this.current, fade, false);
       this.current = next;
     }

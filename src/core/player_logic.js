@@ -68,6 +68,14 @@ export class PlayerLogic {
     this.phase = 'swing';   // swing — замах, rec — возврат в стойку
     this.swingNext = false;
     this.hitDone = false;
+    this.clock = 0;         // общее время, с
+    this.bufAttack = 0;     // запомненное нажатие удара: сколько секунд ещё действует
+    this.bufRoll = 0;       // то же для кувырка
+    this.rollNo = 1;        // 1 — обычный кувырок, 2 — второй подряд
+    this.rollAnim = 'roll'; // roll или roll2 (копия для второго — чтобы плавно перейти из первого)
+    this.rollStart = 0;     // с какой секунды анимации начат кувырок
+    this.rollSpeed = 1;     // скорость анимации кувырка
+    this.rollLockUntil = 0; // до этого момента кувырок нельзя (после второго подряд)
     this._play('idle', 1, true);
   }
 
@@ -82,6 +90,12 @@ export class PlayerLogic {
     const out = { hits: [] };
     this.anim.restart = false;
     this.t += dt;
+    this.clock += dt;
+
+    // Запоминание нажатий: удар или кувырок, нажатые чуть раньше, чем их можно сделать,
+    // срабатывают, как только станет можно (в течение inputBuffer секунд).
+    this.bufAttack = input.attack ? c.inputBuffer : Math.max(0, this.bufAttack - dt);
+    this.bufRoll = input.roll ? c.inputBuffer : Math.max(0, this.bufRoll - dt);
 
     // Экранное направление → мировое (поворот на угол камеры вокруг вертикали).
     const cos = Math.cos(input.cameraYaw), sin = Math.sin(input.cameraYaw);
@@ -110,14 +124,29 @@ export class PlayerLogic {
     // ---------- переходы ----------
     // Окно отмены: конец кувырка или удара (после попадания) — можно сразу бежать, бить, кувыркаться.
     const canCancel = this._inCancelWindow();
-    if (canCancel && moving && !input.roll && !input.attack) {
+
+    // Кувырок: обычный; второй подряд — из конца рывка первого; третьего подряд нет.
+    let rollNo = 0;
+    if (this.bufRoll > 0) {
+      if (this.state === 'roll') {
+        if (this.rollNo === 1 && canCancel) rollNo = 2;
+        else if (this.rollNo === 2) this.bufRoll = 0;     // во время второго — не запоминаем
+      } else if (this.clock < this.rollLockUntil) {
+        this.bufRoll = 0;                                  // сразу после второго — третьего нет
+      } else if (this.state !== 'attack' || canCancel) {
+        rollNo = 1;
+      }
+    }
+    const attackOk = this.bufAttack > 0 && (this.state !== 'roll' || canCancel);
+
+    if (canCancel && moving && !rollNo && !attackOk) {
       this._enter('move', null); // побежал — анимация обрывается, дальше обычное движение
     }
-    if (input.roll && this.state !== 'roll' && (this.state !== 'attack' || canCancel)) {
-      this.crouched = false;
-      if (moving) this.facing = Math.atan2(dir.x, dir.z);
-      this._enter('roll', 'roll');
-    } else if (input.attack && (this.state !== 'roll' || canCancel)) {
+    if (rollNo) {
+      this.bufRoll = 0;
+      this._startRoll(rollNo, dir, moving);
+    } else if (attackOk) {
+      let used = true;
       if (this.state === 'roll') {
         this._startSwing(0, dir, moving, input); // удар из конца кувырка
       } else if (this.state === 'attack' && this.phase === 'swing' && canCancel) {
@@ -129,23 +158,26 @@ export class PlayerLogic {
         this._startSwing(this.swing + 1, dir, moving, input); // кликнул во время возврата — комбо продолжается
       } else if (this.phase === 'swing' && this.t / this.len(this._swingCfg().anim) >= this._swingCfg().next) {
         this.swingNext = true; // клик во время замаха — следующий удар сразу после него
+      } else {
+        used = false; // пока рано — нажатие подождёт (inputBuffer)
       }
+      if (used) this.bufAttack = 0;
     }
     if (input.crouchToggle && this.state === 'move') this.crouched = !this.crouched;
 
     // ---------- состояния ----------
     if (this.state === 'roll') {
-      const L = this.len('roll');
-      const k = this.t / L;
+      const L = this.len(this.rollAnim);
+      const k = (this.rollStart + this.t * this.rollSpeed) / L; // доля анимации
       const r = c.roll;
-      if (!this._rootMotion('roll', dt, r.scale)) {
+      if (!this._rootMotion(this.rollAnim, dt, r.scale, this.rollStart, this.rollSpeed)) {
         // Анимация на месте: скорость по синусу 0 → пик → 0, площадь под кривой = distance.
         let v = 0;
         if (k >= r.from && k <= r.to) {
           const peak = (r.distance * Math.PI) / (2 * (r.to - r.from) * L);
           v = peak * Math.sin((Math.PI * (k - r.from)) / (r.to - r.from));
         }
-        this._setLocalVel(0, v);
+        this._setLocalVel(0, v * this.rollSpeed);
       }
       if (k >= 1) this._enter('move', null);
     } else if (this.state === 'attack') {
@@ -245,6 +277,21 @@ export class PlayerLogic {
     }
   }
 
+  /** n = 1 — обычный кувырок, n = 2 — второй подряд: быстрее и сразу с переката (roll.chain). */
+  _startRoll(n, dir, moving) {
+    const r = this.cfg.roll;
+    this.rollAnim = n === 2 && this.has('roll2') ? 'roll2' : 'roll';
+    const L = this.len(this.rollAnim);
+    this.crouched = false;
+    if (moving) this.facing = Math.atan2(dir.x, dir.z);
+    this.rollNo = n;
+    this.rollStart = n === 2 ? r.chain.startAt * L : 0;
+    this.rollSpeed = n === 2 ? r.chain.speed : 1;
+    if (n === 2) this.rollLockUntil = this.clock + (L - this.rollStart) / this.rollSpeed;
+    this._enter('roll', null);
+    this._play(this.rollAnim, this.rollSpeed, true, this.rollStart);
+  }
+
   _startSwing(i, dir, moving, input) {
     this.crouched = false;
     this.armed = true;
@@ -288,10 +335,13 @@ export class PlayerLogic {
     this._play(name, 1, true);
   }
 
-  _play(name, speed, restart = false) {
+  _play(name, speed, restart = false, startAt = 0) {
     this.anim.name = name;
     this.anim.speed = speed;
-    if (restart) this.anim.restart = true;
+    if (restart) {
+      this.anim.restart = true;
+      this.anim.startAt = startAt; // с какой секунды анимации начать
+    }
   }
 
   /** Скорость анимации под скорость движения — чтобы ноги не скользили. */
@@ -304,7 +354,8 @@ export class PlayerLogic {
   _inCancelWindow() {
     const c = this.cfg;
     if (this.state === 'roll') {
-      return c.roll.cancelAt != null && this.t / this.len('roll') >= c.roll.cancelAt;
+      const k = (this.rollStart + this.t * this.rollSpeed) / this.len(this.rollAnim);
+      return c.roll.cancelAt != null && k >= c.roll.cancelAt;
     }
     if (this.state !== 'attack') return false;
     const s = this._swingCfg();
@@ -319,11 +370,12 @@ export class PlayerLogic {
    * Root motion: герой едет ровно так, как скелет в анимации name к моменту this.t (× scale).
    * false — у анимации нет root motion.
    */
-  _rootMotion(name, dt, scale = 1) {
+  _rootMotion(name, dt, scale = 1, start = 0, speed = 1) {
     const rm = this.rootMotion[name];
     if (!rm) return false;
-    const [x1, z1] = sampleCurve(rm, this.t);
-    const [x0, z0] = sampleCurve(rm, this.t - dt);
+    // время анимации: с какой секунды начали (start) и с какой скоростью играет (speed)
+    const [x1, z1] = sampleCurve(rm, start + this.t * speed);
+    const [x0, z0] = sampleCurve(rm, start + Math.max(0, this.t - dt) * speed);
     this._setLocalVel(((x1 - x0) * scale) / dt, ((z1 - z0) * scale) / dt);
     return true;
   }
