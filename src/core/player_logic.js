@@ -112,9 +112,17 @@ export class PlayerLogic {
 
     // ---------- состояния ----------
     if (this.state === 'roll') {
-      const k = this.t / this.len('roll');
+      const L = this.len('roll');
+      const k = this.t / L;
       const r = c.roll;
-      this._push(k >= r.from && k <= r.to ? r.speed : 0, dt);
+      // Скорость по синусу: 0 → пик → 0 за время качения; площадь под кривой = distance.
+      let v = 0;
+      if (k >= r.from && k <= r.to) {
+        const peak = (r.distance * Math.PI) / (2 * (r.to - r.from) * L);
+        v = peak * Math.sin((Math.PI * (k - r.from)) / (r.to - r.from));
+      }
+      this.vel.x = Math.sin(this.facing) * v;
+      this.vel.z = Math.cos(this.facing) * v;
       if (k >= 1) this._enter('move', null);
     } else if (this.state === 'attack') {
       const s = this.swing < 0 ? c.sprintAttack : c.combo[this.swing];
@@ -263,7 +271,7 @@ export class PlayerLogic {
   /** Скорость анимации под скорость движения — чтобы ноги не скользили. */
   _animRate(name, v) {
     const base = this.cfg.animations[name]?.speed;
-    return base ? clamp(v / base, 0.6, 1.5) : 1;
+    return base ? clamp(v / base, 0.3, 3) : 1;
   }
 
   /** Движение вперёд по взгляду (кувырок, рывок удара) или торможение (speed = 0). */

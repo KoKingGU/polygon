@@ -32,8 +32,10 @@ export const CONFIG = {
     lookAroundAfter: 8,  // через сколько секунд без дела сменить позу (lookAround), с
     respawnAfter: 3,     // через сколько секунд после смерти встать на старте, с
 
-    // Кувырок (пробел): рывок вперёд в долях длины анимации [от, до] и скорость, м/с.
-    roll: { from: 0.05, to: 0.8, speed: 6.5 },
+    // Кувырок (пробел): анимация Roll сделана на месте, движение добавляет игра.
+    // from / to — в какой доле анимации герой катится по земле (по ней видно: нырок ~0.15,
+    // встаёт ~0.7), distance — сколько метров проезжает. Скорость плавно растёт и падает.
+    roll: { from: 0.12, to: 0.68, distance: 2.6 },
 
     // Бой: враг ближе combatRange — достаём меч; после боя (врага нет рядом
     // и не бьём combatCooldown секунд) — убираем, когда герой остановится.
@@ -61,10 +63,10 @@ export const CONFIG = {
     animations: {
       idle:         { clip: 'Idle_Loop' },
       lookAround:   { clip: 'Idle_FoldArms_Loop' },       // долго стоит без дела — скрестил руки
-      jog:          { clip: 'Jog_Fwd_Loop', speed: 4.5 }, // speed — под какую скорость сделана анимация, м/с
-      sprint:       { clip: 'Sprint_Loop', speed: 7.5 },
+      jog:          { clip: 'Jog_Fwd_Loop', speed: 5.9 }, // speed — с какой скоростью ноги идут по земле в анимации, м/с
+      sprint:       { clip: 'Sprint_Loop', speed: 9.0 },
       crouchIdle:   { clip: 'Crouch_Idle_Loop' },
-      crouchMove:   { clip: 'Crouch_Fwd_Loop', speed: 1.6 },
+      crouchMove:   { clip: 'Crouch_Fwd_Loop', speed: 0.72 },
       roll:         { clip: 'Roll', loop: false },
       death:        { clip: 'Death01', loop: false },
       swordIdle:    { clip: 'Sword_Idle' },
