@@ -49,12 +49,16 @@ export const CONFIG = {
     // Комбо на ЛКМ: удары по очереди, пока кликаешь. Для каждого удара:
     //   anim — замах (имя из animations ниже), rec — возврат в стойку, если дальше не кликнули;
     //   next — с какой доли замаха клик уже засчитывается в следующий удар;
-    //   lunge — рывок [от, до (доли замаха), скорость м/с]; hitAt — момент попадания (доля замаха).
+    //   hitAt — момент попадания (доля замаха);
+    //   lunge — рывок [от, до (доли замаха), скорость м/с] — только для анимаций без root motion
+    //   (у *_RM герой движется ровно как скелет в анимации).
+    // attackScale — во сколько раз дальше/ближе движение в ударах с root motion (1 — как в анимации).
     combo: [
       { anim: 'attack1', rec: 'attack1Rec', next: 0.3, lunge: [0.0, 0.8, 2.5], hitAt: 0.9 },
       { anim: 'attack2', rec: 'attack2Rec', next: 0.3, lunge: [0.0, 0.8, 2.5], hitAt: 0.9 },
       { anim: 'attack3', next: 2, lunge: [0.05, 0.3, 4], hitAt: 0.33 },
     ],
+    attackScale: 1,
     // Удар на бегу (ЛКМ во время спринта) — отдельная анимация.
     sprintAttack: { anim: 'sprintAttack', lunge: [0.0, 0.3, 6], hitAt: 0.27 },
 
@@ -71,12 +75,12 @@ export const CONFIG = {
       roll:         { clip: 'Roll_RM', loop: false, rootMotion: true },
       death:        { clip: 'Death01', loop: false },
       swordIdle:    { clip: 'Sword_Idle' },
-      attack1:      { clip: 'Sword_Regular_A', loop: false },
-      attack1Rec:   { clip: 'Sword_Regular_A_Rec', loop: false },
-      attack2:      { clip: 'Sword_Regular_B', loop: false },
-      attack2Rec:   { clip: 'Sword_Regular_B_Rec', loop: false },
-      attack3:      { clip: 'Sword_Regular_C', loop: false },
-      sprintAttack: { clip: 'Sword_Attack', loop: false },
+      attack1:      { clip: 'Sword_Regular_A_RM', loop: false, rootMotion: true },
+      attack1Rec:   { clip: 'Sword_Regular_A_Rec_RM', loop: false, rootMotion: true },
+      attack2:      { clip: 'Sword_Regular_B_RM', loop: false, rootMotion: true },
+      attack2Rec:   { clip: 'Sword_Regular_B_Rec_RM', loop: false, rootMotion: true },
+      attack3:      { clip: 'Sword_Regular_C_RM', loop: false, rootMotion: true },
+      sprintAttack: { clip: 'Sword_Attack_RM', loop: false, rootMotion: true },
       // В бесплатных наборах нет: Sprint_Enter, Sword_Exit, Idle_LookAround, Death02.
       // Если добавишь (платная версия) — впиши сюда, логика их уже умеет:
       // sprintEnter: { clip: 'Sprint_Enter', loop: false },

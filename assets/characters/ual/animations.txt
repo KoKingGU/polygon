@@ -7,13 +7,13 @@ Crouch_Idle_Loop
 Crouch_Fwd_Loop
 Death01
 Sword_Idle
-Sword_Attack
-# Кувырок с root motion (скелет сам едет вперёд) — из отдельного файла первого набора:
+# С root motion (скелет сам едет вперёд) — из отдельных *_RM.glb файлов наборов:
 Roll_RM = UAL1_Standard_RM.glb:Roll
+Sword_Attack_RM = UAL1_Standard_RM.glb:Sword_Attack
+Sword_Regular_A_RM = UAL2_Standard_RM.glb:Sword_Regular_A
+Sword_Regular_A_Rec_RM = UAL2_Standard_RM.glb:Sword_Regular_A_Rec
+Sword_Regular_B_RM = UAL2_Standard_RM.glb:Sword_Regular_B
+Sword_Regular_B_Rec_RM = UAL2_Standard_RM.glb:Sword_Regular_B_Rec
+Sword_Regular_C_RM = UAL2_Standard_RM.glb:Sword_Regular_C
 # Второй набор (UAL2):
 Idle_FoldArms_Loop
-Sword_Regular_A
-Sword_Regular_A_Rec
-Sword_Regular_B
-Sword_Regular_B_Rec
-Sword_Regular_C

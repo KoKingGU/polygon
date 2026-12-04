@@ -129,13 +129,7 @@ export class PlayerLogic {
       const L = this.len('roll');
       const k = this.t / L;
       const r = c.roll;
-      const rm = this.rootMotion.roll;
-      if (rm) {
-        // Root motion: едем ровно так, как скелет в анимации (× scale).
-        const [x1, z1] = sampleCurve(rm, this.t);
-        const [x0, z0] = sampleCurve(rm, this.t - dt);
-        this._setLocalVel((x1 - x0) * r.scale / dt, (z1 - z0) * r.scale / dt);
-      } else {
+      if (!this._rootMotion('roll', dt, r.scale)) {
         // Анимация на месте: скорость по синусу 0 → пик → 0, площадь под кривой = distance.
         let v = 0;
         if (k >= r.from && k <= r.to) {
@@ -148,11 +142,13 @@ export class PlayerLogic {
     } else if (this.state === 'attack') {
       const s = this.swing < 0 ? c.sprintAttack : c.combo[this.swing];
       if (this.phase === 'rec') {
-        this._push(0, dt);
+        if (!this._rootMotion(s.rec, dt, c.attackScale)) this._push(0, dt);
         if (this.t >= this.len(s.rec)) this._enter('move', null);
       } else {
         const k = this.t / this.len(s.anim);
-        this._push(k >= s.lunge[0] && k <= s.lunge[1] ? s.lunge[2] : 0, dt);
+        if (!this._rootMotion(s.anim, dt, c.attackScale)) {
+          this._push(k >= s.lunge[0] && k <= s.lunge[1] ? s.lunge[2] : 0, dt);
+        }
         if (!this.hitDone && k >= s.hitAt) {
           this.hitDone = true;
           out.hits = this._hitTargets(world.enemies ?? []);
@@ -293,6 +289,19 @@ export class PlayerLogic {
   _animRate(name, v) {
     const base = this.cfg.animations[name]?.speed;
     return base ? clamp(v / base, 0.3, 3) : 1;
+  }
+
+  /**
+   * Root motion: герой едет ровно так, как скелет в анимации name к моменту this.t (× scale).
+   * false — у анимации нет root motion.
+   */
+  _rootMotion(name, dt, scale = 1) {
+    const rm = this.rootMotion[name];
+    if (!rm) return false;
+    const [x1, z1] = sampleCurve(rm, this.t);
+    const [x0, z0] = sampleCurve(rm, this.t - dt);
+    this._setLocalVel(((x1 - x0) * scale) / dt, ((z1 - z0) * scale) / dt);
+    return true;
   }
 
   /** Скорость в осях персонажа: z — вперёд, x — влево. */

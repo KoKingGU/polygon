@@ -93,7 +93,11 @@ function extractRootMotion(clip, model, boneName) {
   const Linv = L.clone().invert();
   const scale = model.scale.x;
   const v = track.values;
+  // Кривая — сколько проехал с начала клипа (удары в наборе идут цепочкой: возврат начинается
+  // там, где кончился удар, поэтому считаем от первого кадра).
   const p0 = new THREE.Vector3(v[0], v[1], v[2]).applyMatrix3(L);
+  // А модель ставим по горизонтали туда, где кость стоит в исходной позе, — чтобы не отъезжала от героя.
+  const rest = bone.position.clone().applyMatrix3(L);
   const out = { t: Array.from(track.times), x: [], z: [] };
   const p = new THREE.Vector3(), d = new THREE.Vector3();
   for (let i = 0; i < track.times.length; i++) {
@@ -101,7 +105,7 @@ function extractRootMotion(clip, model, boneName) {
     out.x.push((p.x - p0.x) * scale);
     out.z.push((p.z - p0.z) * scale);
     // убираем горизонтальный сдвиг из анимации, высоту оставляем
-    d.set(p.x - p0.x, 0, p.z - p0.z).applyMatrix3(Linv);
+    d.set(p.x - rest.x, 0, p.z - rest.z).applyMatrix3(Linv);
     v[3 * i] -= d.x; v[3 * i + 1] -= d.y; v[3 * i + 2] -= d.z;
   }
   return out;
