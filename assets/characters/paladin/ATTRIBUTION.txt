@@ -1,0 +1,6 @@
+Stylized Paladin — Hawtor Studio
+https://www.fab.com/listings/a3cea968-df2c-41bb-829a-6c0bfd295392
+Лицензия: Creative Commons Attribution 4.0 (CC BY 4.0) — https://creativecommons.org/licenses/by/4.0/
+
+Изменения: модель переведена из FBX в glTF (.glb), текстуры уменьшены, детали объединены,
+анимации Quaternius Universal Animation Library (CC0) пересчитаны под её скелет (tools/paladin).

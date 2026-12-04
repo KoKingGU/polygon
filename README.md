@@ -1,7 +1,7 @@
 # Polygon
 
 Пустая карта-полигон в браузере: пол в клетку до горизонта, камера из-за плеча (как в Spellbreak) и стартовый персонаж —
-манекен Quaternius с анимациями и мечом, и тренировочный манекен для ударов. Основа, на которую можно добавлять что угодно.
+паладин (Hawtor Studio, CC BY 4.0) с анимациями Quaternius и мечом, и тренировочный манекен для ударов. Основа, на которую можно добавлять что угодно.
 
 Движок — **Three.js** (лежит в `vendor/`, ~700 КБ). Ничего не надо устанавливать и собирать:
 игра открывается сразу и идёт даже на старых ноутбуках.
@@ -71,6 +71,12 @@ vendor/three/           сам Three.js (r170)
 Цвета пола — в `floor`, неба и тумана — в `sky` в `level.json`.
 
 ## Персонаж и анимации
+
+**Персонаж:** [Stylized Paladin](https://www.fab.com/listings/a3cea968-df2c-41bb-829a-6c0bfd295392) — Hawtor Studio,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Переведён в glb, текстуры уменьшены, анимации пересчитаны
+под его скелет (`tools/paladin`, подробности — `assets/characters/paladin/ATTRIBUTION.txt`).
+Запасной персонаж — манекен Quaternius (см. `model` в `src/config.js`).
+
 
 Модель и анимации — бесплатные наборы Quaternius **Universal Animation Library 1 и 2** (CC0).
 Из двух файлов по ~8 МБ собран один `assets/characters/ual/Character.glb` (~1,4 МБ) — только нужные анимации.
