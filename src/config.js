@@ -35,7 +35,7 @@ export const CONFIG = {
     // Кувырок (пробел): анимация Roll сделана на месте, движение добавляет игра.
     // from / to — в какой доле анимации герой катится по земле (по ней видно: нырок ~0.15,
     // встаёт ~0.7), distance — сколько метров проезжает. Скорость плавно растёт и падает.
-    roll: { from: 0.12, to: 0.68, distance: 2.6 },
+    roll: { from: 0.12, to: 0.68, distance: 4.5 },
 
     // Бой: враг ближе combatRange — достаём меч; после боя (врага нет рядом
     // и не бьём combatCooldown секунд) — убираем, когда герой остановится.
@@ -66,7 +66,7 @@ export const CONFIG = {
       jog:          { clip: 'Jog_Fwd_Loop', speed: 5.9 }, // speed — с какой скоростью ноги идут по земле в анимации, м/с
       sprint:       { clip: 'Sprint_Loop', speed: 9.0 },
       crouchIdle:   { clip: 'Crouch_Idle_Loop' },
-      crouchMove:   { clip: 'Crouch_Fwd_Loop', speed: 0.72 },
+      crouchMove:   { clip: 'Crouch_Fwd_Loop', speed: 1.0 },
       roll:         { clip: 'Roll', loop: false },
       death:        { clip: 'Death01', loop: false },
       swordIdle:    { clip: 'Sword_Idle' },
