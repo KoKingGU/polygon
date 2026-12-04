@@ -156,7 +156,7 @@ export class PlayerLogic {
         this._startSwing(running ? -1 : 0, dir, moving, input);
       } else if (this.phase === 'rec' && this.swing >= 0 && this.swing + 1 < c.combo.length) {
         this._startSwing(this.swing + 1, dir, moving, input); // кликнул во время возврата — комбо продолжается
-      } else if (this.phase === 'swing' && this.t / this.len(this._swingCfg().anim) >= this._swingCfg().next) {
+      } else if (this.phase === 'swing' && this._swingK() >= this._swingCfg().next) {
         this.swingNext = true; // клик во время замаха — следующий удар сразу после него
       } else {
         used = false; // пока рано — нажатие подождёт (inputBuffer)
@@ -186,9 +186,20 @@ export class PlayerLogic {
         if (!this._rootMotion(s.rec, dt, c.attackScale)) this._push(0, dt);
         if (this.t >= this.len(s.rec)) this._enter('move', null);
       } else {
-        const k = this.t / this.len(s.anim);
-        if (!this._rootMotion(s.anim, dt, c.attackScale)) {
+        const sp = s.speed ?? 1;
+        const k = this._swingK();
+        if (!this._rootMotion(s.anim, dt, c.attackScale, 0, sp)) {
           this._push(k >= s.lunge[0] && k <= s.lunge[1] ? s.lunge[2] : 0, dt);
+        }
+        if (s.step) {
+          // Дополнительный шаг вперёд: плавно (синус), всего step[2] метров за долю [step[0], step[1]].
+          const [from, to, meters] = s.step;
+          if (k >= from && k <= to) {
+            const dur = ((to - from) * this.len(s.anim)) / sp;
+            const v = ((meters * Math.PI) / (2 * dur)) * Math.sin((Math.PI * (k - from)) / (to - from));
+            this.vel.x += Math.sin(this.facing) * v;
+            this.vel.z += Math.cos(this.facing) * v;
+          }
         }
         if (!this.hitDone && k >= s.hitAt) {
           this.hitDone = true;
@@ -301,7 +312,14 @@ export class PlayerLogic {
     this.phase = 'swing';
     this.swingNext = false;
     this.hitDone = false;
-    this._enter('attack', this._swingCfg().anim);
+    this._enter('attack', null);
+    this._play(this._swingCfg().anim, this._swingCfg().speed ?? 1, true);
+  }
+
+  /** Доля замаха текущего удара (с учётом его скорости speed). */
+  _swingK() {
+    const s = this._swingCfg();
+    return (this.t * (s.speed ?? 1)) / this.len(s.anim);
   }
 
   _swingCfg() {
@@ -363,7 +381,7 @@ export class PlayerLogic {
       return s.recCancelAt != null && this.t / this.len(s.rec) >= s.recCancelAt;
     }
     // замах: только после попадания и после cancelAt
-    return this.hitDone && s.cancelAt != null && this.t / this.len(s.anim) >= s.cancelAt;
+    return this.hitDone && s.cancelAt != null && this._swingK() >= s.cancelAt;
   }
 
   /**
