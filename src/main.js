@@ -9,6 +9,7 @@ import { makeBox } from './core/collision.js';
 import { PlayerLogic } from './core/player_logic.js';
 import {
   createRenderer, createScene, buildObjects, followFloor, followSun, hitDummy, updateDummies,
+  createTargetMarker, updateTargetMarker,
 } from './engine/world.js';
 import { CharacterView } from './engine/character.js';
 import { CameraRig } from './engine/camera_rig.js';
@@ -39,6 +40,8 @@ async function start() {
   const view = new CharacterView(gltf, CONFIG.player);
   scene.add(view.root);
   const player = new PlayerLogic(CONFIG.player, level.spawn ?? [0, 0, 0], view.animLengths(), view.rootMotion);
+  const marker = createTargetMarker(); // кружок под целью удара
+  scene.add(marker);
 
   const rig = new CameraRig(CONFIG.camera, window.innerWidth / window.innerHeight);
   const input = new Input(window);
@@ -73,6 +76,7 @@ async function start() {
     }, { boxes, enemies });
     for (const e of hits) hitDummy(e, player.pos.x, player.pos.z);
     updateDummies(enemies, dt);
+    updateTargetMarker(marker, player.target);
     view.sync(player, dt);
 
     target.set(player.pos.x, player.pos.y, player.pos.z);

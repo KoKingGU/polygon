@@ -218,3 +218,23 @@ export function updateDummies(enemies, dt) {
     straw.color.copy(color).lerp(red, Math.max(0, 1 - t * 4));
   }
 }
+
+// ---------- Метка цели ----------
+
+/** Кружок на земле под врагом, на которого наведён удар (мягкое наведение). */
+export function createTargetMarker() {
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.48, 0.58, 40).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: '#ffd36b', transparent: true, opacity: 0.85, depthWrite: false }),
+  );
+  ring.name = 'TargetMarker';
+  ring.renderOrder = 1;
+  ring.visible = false;
+  return ring;
+}
+
+/** target — враг из PlayerLogic.target (или null): метка видна, пока идёт удар по цели. */
+export function updateTargetMarker(marker, target) {
+  marker.visible = !!target;
+  if (target) marker.position.set(target.x, 0.02, target.z);
+}
