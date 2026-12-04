@@ -36,7 +36,8 @@ export const CONFIG = {
     // и герой движется ровно так же. scale — во сколько раз дальше/ближе (1 — как в анимации).
     // from / to / distance — только для анимации без root motion (на месте): тогда движение
     // добавляет игра, плавно, в доле анимации [from, to], на distance метров.
-    roll: { scale: 1, from: 0.12, to: 0.68, distance: 4.5 },
+    // cancelAt — с какой доли анимации кувырок можно прервать (бег, удар): герой уже не едет, а встаёт.
+    roll: { scale: 1, cancelAt: 0.63, from: 0.12, to: 0.68, distance: 4.5 },
 
     // Бой: враг ближе combatRange — достаём меч; после боя (врага нет рядом
     // и не бьём combatCooldown секунд) — убираем, когда герой остановится.
@@ -53,14 +54,18 @@ export const CONFIG = {
     //   lunge — рывок [от, до (доли замаха), скорость м/с] — только для анимаций без root motion
     //   (у *_RM герой движется ровно как скелет в анимации).
     // attackScale — во сколько раз дальше/ближе движение в ударах с root motion (1 — как в анимации).
+    // Окна отмены — с какой доли анимации удар можно прервать бегом (WASD), кувырком или новым ударом.
+    // До попадания (hitAt) удар не прерывается никогда:
+    //   cancelAt — для самого удара (у C и удара на бегу длинный хвост после взмаха);
+    //   recCancelAt — для возврата в стойку (клик во время возврата и так сразу даёт следующий удар).
     combo: [
-      { anim: 'attack1', rec: 'attack1Rec', next: 0.3, lunge: [0.0, 0.8, 2.5], hitAt: 0.9 },
-      { anim: 'attack2', rec: 'attack2Rec', next: 0.3, lunge: [0.0, 0.8, 2.5], hitAt: 0.9 },
-      { anim: 'attack3', next: 2, lunge: [0.05, 0.3, 4], hitAt: 0.33 },
+      { anim: 'attack1', rec: 'attack1Rec', next: 0.3, lunge: [0.0, 0.8, 2.5], hitAt: 0.9, recCancelAt: 0.3 },
+      { anim: 'attack2', rec: 'attack2Rec', next: 0.3, lunge: [0.0, 0.8, 2.5], hitAt: 0.9, recCancelAt: 0.4 },
+      { anim: 'attack3', next: 2, lunge: [0.05, 0.3, 4], hitAt: 0.33, cancelAt: 0.5 },
     ],
     attackScale: 1,
     // Удар на бегу (ЛКМ во время спринта) — отдельная анимация.
-    sprintAttack: { anim: 'sprintAttack', lunge: [0.0, 0.3, 6], hitAt: 0.27 },
+    sprintAttack: { anim: 'sprintAttack', lunge: [0.0, 0.3, 6], hitAt: 0.27, cancelAt: 0.57 },
 
     // Какие анимации из файла модели что играют. Слева — что делает герой, справа — имя в файле.
     // loop: false — проиграть один раз. Файл собирается tools/pack_character.py

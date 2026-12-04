@@ -108,12 +108,21 @@ export class PlayerLogic {
     if (near) this.armed = true; // меч в руках (анимации доставания нет)
 
     // ---------- переходы ----------
-    if (input.roll && this.state !== 'roll') {
+    // Окно отмены: конец кувырка или удара (после попадания) — можно сразу бежать, бить, кувыркаться.
+    const canCancel = this._inCancelWindow();
+    if (canCancel && moving && !input.roll && !input.attack) {
+      this._enter('move', null); // побежал — анимация обрывается, дальше обычное движение
+    }
+    if (input.roll && this.state !== 'roll' && (this.state !== 'attack' || canCancel)) {
       this.crouched = false;
       if (moving) this.facing = Math.atan2(dir.x, dir.z);
       this._enter('roll', 'roll');
-    } else if (input.attack && this.state !== 'roll') {
-      if (this.state !== 'attack') {
+    } else if (input.attack && (this.state !== 'roll' || canCancel)) {
+      if (this.state === 'roll') {
+        this._startSwing(0, dir, moving, input); // удар из конца кувырка
+      } else if (this.state === 'attack' && this.phase === 'swing' && canCancel) {
+        this._startSwing(0, dir, moving, input); // хвост удара C / удара на бегу — новое комбо
+      } else if (this.state !== 'attack') {
         const running = input.sprint && moving && this.has('sprintAttack');
         this._startSwing(running ? -1 : 0, dir, moving, input);
       } else if (this.phase === 'rec' && this.swing >= 0 && this.swing + 1 < c.combo.length) {
@@ -289,6 +298,21 @@ export class PlayerLogic {
   _animRate(name, v) {
     const base = this.cfg.animations[name]?.speed;
     return base ? clamp(v / base, 0.3, 3) : 1;
+  }
+
+  /** Можно ли сейчас прервать кувырок или удар (см. cancelAt / recCancelAt в конфиге). */
+  _inCancelWindow() {
+    const c = this.cfg;
+    if (this.state === 'roll') {
+      return c.roll.cancelAt != null && this.t / this.len('roll') >= c.roll.cancelAt;
+    }
+    if (this.state !== 'attack') return false;
+    const s = this._swingCfg();
+    if (this.phase === 'rec') {
+      return s.recCancelAt != null && this.t / this.len(s.rec) >= s.recCancelAt;
+    }
+    // замах: только после попадания и после cancelAt
+    return this.hitDone && s.cancelAt != null && this.t / this.len(s.anim) >= s.cancelAt;
   }
 
   /**
