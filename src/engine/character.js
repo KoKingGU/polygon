@@ -116,7 +116,7 @@ function extractRootMotion(clip, model, boneName) {
 function toLambert(m) {
   if (Array.isArray(m)) return m.map(toLambert);
   const out = new THREE.MeshLambertMaterial({
-    color: m.color, map: m.map ?? null, side: m.side, transparent: m.transparent, opacity: m.opacity,
+    color: m.color, map: m.map ?? null, side: m.side, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest,
   });
   out.name = m.name;
   return out;

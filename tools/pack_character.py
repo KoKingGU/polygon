@@ -96,7 +96,6 @@ def main():
     base, base_bin = read_glb(model_path)
     srcs = [read_glb(p) for p in sources]
     names = [os.path.basename(p) for p in sources]
-    assert not base.get("images"), "текстуры не поддерживаются (у манекена UAL их нет)"
 
     w = Writer()
     cache = {}
@@ -112,6 +111,16 @@ def main():
             for t in prim.get("targets", []):
                 for k in t:
                     t[k] = w.copy_accessor(base, base_bin, t[k], cache)
+    # Картинки текстур: копируем байты как есть.
+    for img in j.get("images", []):
+        if "bufferView" in img:
+            v = base["bufferViews"][img["bufferView"]]
+            data = base_bin[v.get("byteOffset", 0):v.get("byteOffset", 0) + v["byteLength"]]
+            while len(w.bin) % 4:
+                w.bin.append(0)
+            w.views.append({"buffer": 0, "byteOffset": len(w.bin), "byteLength": len(data)})
+            w.bin += data
+            img["bufferView"] = len(w.views) - 1
     for skin in j.get("skins", []):
         if "inverseBindMatrices" in skin:
             skin["inverseBindMatrices"] = w.copy_accessor(base, base_bin, skin["inverseBindMatrices"], cache)
