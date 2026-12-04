@@ -70,7 +70,7 @@ vendor/three/           сам Three.js (r170)
 
 Свет всей карты — `lighting` в `level.json`: цвет и сила солнца (`sun`, `sunIntensity`, `sunDirection`),
 рассеянный свет (`sky`, `ground`, `hemiIntensity`), цветокоррекция `toneMapping: "aces"` и яркость `exposure`.
-Свечение ярких мест (bloom) — `graphics.bloom` в `src/config.js`; на `?quality=low` выключено.
+Свечение ярких мест (bloom) — `graphics.bloom` в `src/config.js`; включено только на `?quality=high` (на слабых ноутбуках роняет FPS).
 
 ## Как добавить объект
 
