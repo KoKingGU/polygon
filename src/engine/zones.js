@@ -5,12 +5,22 @@
 // стиле), поэтому ничего не надо скачивать. Края участка мягко растворяются в полигоне.
 
 import * as THREE from 'three';
+import { buildRuins } from './ruins.js';
 
-export function buildZones(scene, zones = []) {
+/**
+ * Строит локации. Возвращает { boxes — столкновения, update(dt) — анимация (ветер, огонь…) }.
+ * bust — добавляет к адресу файла метку версии; renderer — нужен для частиц и качества текстур.
+ */
+export async function buildZones(scene, zones = [], makeBox, bust = (u) => u, renderer = null) {
+  const boxes = [], updaters = [];
   for (const z of zones) {
     if (z.type === 'forest') scene.add(forestGround(z));
-    else console.warn('Неизвестный тип локации', z);
+    else if (z.type === 'ruins') {
+      const r = await buildRuins(scene, z, makeBox, bust, renderer);
+      boxes.push(...r.boxes); updaters.push(r.update);
+    } else console.warn('Неизвестный тип локации', z);
   }
+  return { boxes, update: (dt) => { for (const u of updaters) u(dt); } };
 }
 
 // ---------- Земля леса ----------

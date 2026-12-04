@@ -68,6 +68,12 @@ vendor/three/           сам Three.js (r170)
 - `path` — точки тропы, `pathWidth` — её ширина; `tile` — размер повторяющейся плитки травы, м;
 - свои цвета травы и земли: `"colors": { "grass": [...], "dirt": [...] }` (первый — фон, остальные — мазки).
 
+**Руины** (`"type": "ruins"`) — оранжевая трава и тропа, круглый резной камень на тропе (`ring`), колонны с иероглифами
+по кругу (`columns`: count, radius, height, width), жаровня с огнём и дымом (`brazier`), руины стен (`walls` — ломаные линии),
+валуны (`boulders`: x, z, размер), красные деревья (`trees`: x, z, высота), кусты (`bushes`), пучки травы (`grassCount`).
+Модели строятся кодом (`src/engine/ruins.js`). Текстуры — картинки в `assets/textures/ruins/`, их рисует код:
+`python3 tools/ruins/bake.py` (генератор — `tools/ruins/proctex.js`, раскладка резьбы — `tools/ruins/bake.html`).
+
 Свет всей карты — `lighting` в `level.json`: цвет и сила солнца (`sun`, `sunIntensity`, `sunDirection`),
 рассеянный свет (`sky`, `ground`, `hemiIntensity`), цветокоррекция `toneMapping: "aces"` и яркость `exposure`.
 Свечение ярких мест (bloom) — `graphics.bloom` в `src/config.js`; включено только на `?quality=high` (на слабых ноутбуках роняет FPS).

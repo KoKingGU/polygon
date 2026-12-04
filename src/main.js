@@ -33,17 +33,19 @@ async function start() {
   const level = await (await fetch(bust('data/level.json'))).json();
   const renderer = createRenderer(document.body, quality);
   const { scene, sun, floor, objects } = createScene(level, CONFIG, quality);
-  buildZones(scene, level.zones); // локации на полигоне (лес и т. д.)
+  const zonesReady = buildZones(scene, level.zones, makeBox, bust, renderer); // локации на полигоне
   // Цветокоррекция: «кино» (ACES) или как есть; яркость — exposure. Задаётся в level.lighting.
   const L = level.lighting ?? {};
   renderer.toneMapping = L.toneMapping === 'aces' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
   renderer.toneMappingExposure = L.exposure ?? 1;
   const loader = new GLTFLoader();
 
-  const [gltf, { boxes, enemies }] = await Promise.all([
+  const [gltf, { boxes, enemies }, zones] = await Promise.all([
     loader.loadAsync(bust(CONFIG.player.model)),
     buildObjects(objects, level.objects ?? [], loader, makeBox),
+    zonesReady,
   ]);
+  boxes.push(...zones.boxes);
   const view = new CharacterView(gltf, CONFIG.player);
   scene.add(view.root);
   const player = new PlayerLogic(CONFIG.player, level.spawn ?? [0, 0, 0], view.animLengths(), view.rootMotion);
@@ -85,6 +87,7 @@ async function start() {
     }, { boxes, enemies });
     for (const e of hits) hitDummy(e, player.pos.x, player.pos.z);
     updateDummies(enemies, dt);
+    zones.update(dt);
     updateTargetMarker(marker, player.target);
     view.sync(player, dt);
 
