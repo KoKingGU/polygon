@@ -5,22 +5,12 @@
 // стиле), поэтому ничего не надо скачивать. Края участка мягко растворяются в полигоне.
 
 import * as THREE from 'three';
-import { buildArches } from './forest.js';
 
-/** Строит локации; возвращает прямоугольники столкновений (стволы и т. п.). */
-export function buildZones(scene, zones = [], makeBox) {
-  const boxes = [];
+export function buildZones(scene, zones = []) {
   for (const z of zones) {
-    if (z.type === 'forest') {
-      scene.add(forestGround(z));
-      if (z.arches) {
-        const a = buildArches(z, makeBox);
-        if (a.mesh) scene.add(a.mesh);
-        boxes.push(...a.boxes);
-      }
-    } else console.warn('Неизвестный тип локации', z);
+    if (z.type === 'forest') scene.add(forestGround(z));
+    else console.warn('Неизвестный тип локации', z);
   }
-  return boxes;
 }
 
 // ---------- Земля леса ----------

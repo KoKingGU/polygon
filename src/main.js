@@ -33,7 +33,7 @@ async function start() {
   const level = await (await fetch(bust('data/level.json'))).json();
   const renderer = createRenderer(document.body, quality);
   const { scene, sun, floor, objects } = createScene(level, CONFIG, quality);
-  const zoneBoxes = buildZones(scene, level.zones, makeBox); // локации на полигоне (лес и т. д.)
+  buildZones(scene, level.zones); // локации на полигоне (лес и т. д.)
   // Цветокоррекция: «кино» (ACES) или как есть; яркость — exposure. Задаётся в level.lighting.
   const L = level.lighting ?? {};
   renderer.toneMapping = L.toneMapping === 'aces' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
@@ -44,7 +44,6 @@ async function start() {
     loader.loadAsync(bust(CONFIG.player.model)),
     buildObjects(objects, level.objects ?? [], loader, makeBox),
   ]);
-  boxes.push(...zoneBoxes);
   const view = new CharacterView(gltf, CONFIG.player);
   scene.add(view.root);
   const player = new PlayerLogic(CONFIG.player, level.spawn ?? [0, 0, 0], view.animLengths(), view.rootMotion);

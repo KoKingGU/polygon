@@ -3,7 +3,7 @@
   "lighting": {
     "toneMapping": "aces", "exposure": 1.0,
     "sun": "#ffe7b0", "sunIntensity": 3.6, "sunDirection": [0.35, 0.8, -0.5],
-    "sky": "#c9d6f2", "ground": "#557a45", "hemiIntensity": 2.3
+    "sky": "#d8f0b8", "ground": "#3a5a40", "hemiIntensity": 1.7
   },
   "spawn": [0, 0, 0],
   "floor": {
@@ -16,8 +16,7 @@
   "zones": [
     {
       "id": "forest", "type": "forest", "center": [0, -60], "size": [100, 150],
-      "path": [[0, 14], [2, -10], [-4, -35], [3, -65], [-2, -95], [1, -130]], "pathWidth": 5, "tile": 4,
-      "arches": { "every": 24, "start": 18, "height": [20, 30], "span": [17, 22], "radius": [2.0, 2.6] }
+      "path": [[0, 14], [2, -10], [-4, -35], [3, -65], [-2, -95], [1, -130]], "pathWidth": 5, "tile": 4
     }
   ],
   "objects": [
