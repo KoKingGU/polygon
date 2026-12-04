@@ -25,7 +25,7 @@ export const CONFIG = {
     radius: 0.35,       // радиус для столкновений, м
     jogSpeed: 4.5,      // WASD
     sprintSpeed: 7.5,   // WASD + Shift
-    crouchSpeed: 1.6,   // присев (C — переключатель)
+    crouchSpeed: 1.8,   // присев (C — переключатель)
     acceleration: 30,
     turnSpeed: 12,
     startFacingDeg: 180, // 180 — спиной к камере
