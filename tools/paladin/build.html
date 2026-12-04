@@ -1,0 +1,222 @@
+<script type="importmap">{"imports":{"three":"/three/three.module.min.js","three/addons/":"/three/addons/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+const logs = []; const log = (...a) => logs.push(a.join(' '));
+try {
+const HEIGHT = 1.8, FPS = 30;
+// ---------- 1. FBX + текстуры ----------
+const mgr = new THREE.LoadingManager();
+mgr.setURLModifier((u) => (/\.png$/i.test(u) ? '/Textures/' + u.split(/[\\/]/).pop() : u));
+const fbx = await new FBXLoader(mgr).loadAsync('/in.fbx');
+const meshes = []; fbx.traverse((n) => { if (n.isSkinnedMesh) meshes.push(n); });
+const allMaps = meshes.flatMap((m) => [].concat(m.material)).map((m) => m.map).filter((t) => t?.isTexture);
+for (let i = 0; i < 200 && allMaps.some((t) => !t.image || !(t.image.complete ?? true) || !t.image.width); i++) await new Promise((r) => setTimeout(r, 100));
+fbx.updateMatrixWorld(true);
+log('meshes', meshes.length, 'mats', [...new Set(meshes.map((m) => m.material.name))].join(','));
+for (const m of meshes) if (Array.isArray(m.material)) log('  multi', m.name, m.material.map((x) => x.name + ':' + (x.map?.image?.width ?? '-')).join(' '), 'groups', m.geometry.groups.length);
+if (0) log('  odd mesh', m.name, 'mat', JSON.stringify(m.material.name), m.material.type, 'map', String(m.material.map), m.material.map?.constructor?.name, 'color', m.material.color?.getHexString());
+
+// ---------- 2. используемые кости и иерархия ----------
+const used = new Set();
+for (const m of meshes) {
+  const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
+  for (let i = 0; i < si.count; i++) for (let k = 0; k < 4; k++) if (sw.getComponent(i, k) > 0) used.add(m.skeleton.bones[si.getComponent(i, k)].name);
+}
+const PARENT = { 'DEF-spine': 'root', 'DEF-spine001': 'DEF-spine', 'DEF-spine002': 'DEF-spine001', 'DEF-spine003': 'DEF-spine002',
+  'DEF-spine004': 'DEF-spine003', 'DEF-spine005': 'DEF-spine004', 'DEF-spine006': 'DEF-spine005', EyeL: 'DEF-spine006', EyeR: 'DEF-spine006',
+  'DEF-pelvisL': 'DEF-spine', 'DEF-pelvisR': 'DEF-spine', 'DEF-breastL': 'DEF-spine003', 'DEF-breastR': 'DEF-spine003' };
+const MAP = { 'DEF-spine': 'pelvis', 'DEF-pelvisL': 'pelvis', 'DEF-pelvisR': 'pelvis', 'DEF-spine001': 'spine_01', 'DEF-spine002': 'spine_02',
+  'DEF-spine003': 'spine_03', 'DEF-breastL': 'spine_03', 'DEF-breastR': 'spine_03', 'DEF-spine004': 'neck_01', 'DEF-spine005': 'neck_01',
+  'DEF-spine006': 'Head', EyeL: 'Head', EyeR: 'Head' };
+// направление кости: [дочерняя у паладина, дочерняя у источника]
+const DIR = { 'DEF-spine': ['DEF-spine001', 'spine_01'], 'DEF-spine001': ['DEF-spine002', 'spine_02'], 'DEF-spine002': ['DEF-spine003', 'spine_03'],
+  'DEF-spine003': ['DEF-spine004', 'neck_01'], 'DEF-spine004': ['DEF-spine005', 'Head'], 'DEF-spine005': ['DEF-spine006', 'Head'] };
+const SIDE = {};
+for (const [S, s] of [['L', 'l'], ['R', 'r']]) {
+  const D = (n) => `DEF-${n}${S}`;
+  Object.assign(PARENT, { [D('thigh')]: 'DEF-spine', [D('thigh') + '001']: D('thigh'), [D('shin')]: D('thigh') + '001', [D('shin') + '001']: D('shin'),
+    [D('foot')]: D('shin') + '001', [D('toe')]: D('foot'), [D('shoulder')]: 'DEF-spine003', [D('upper_arm')]: D('shoulder'),
+    [D('upper_arm') + '001']: D('upper_arm'), [D('forearm')]: D('upper_arm') + '001', [D('forearm') + '001']: D('forearm'), [D('hand')]: D('forearm') + '001' });
+  Object.assign(MAP, { [D('thigh')]: `thigh_${s}`, [D('thigh') + '001']: `thigh_${s}`, [D('shin')]: `calf_${s}`, [D('shin') + '001']: `calf_${s}`,
+    [D('foot')]: `foot_${s}`, [D('toe')]: `ball_${s}`, [D('shoulder')]: `clavicle_${s}`, [D('upper_arm')]: `upperarm_${s}`, [D('upper_arm') + '001']: `upperarm_${s}`,
+    [D('forearm')]: `lowerarm_${s}`, [D('forearm') + '001']: `lowerarm_${s}`, [D('hand')]: `hand_${s}` });
+  Object.assign(DIR, { [D('thigh')]: [D('thigh') + '001', `calf_${s}`], [D('thigh') + '001']: [D('shin'), `calf_${s}`], [D('shin')]: [D('shin') + '001', `foot_${s}`],
+    [D('shin') + '001']: [D('foot'), `foot_${s}`], [D('foot')]: [D('toe'), `ball_${s}`], [D('toe')]: [null, `ball_leaf_${s}`],
+    [D('shoulder')]: [D('upper_arm'), `upperarm_${s}`], [D('upper_arm')]: [D('upper_arm') + '001', `lowerarm_${s}`], [D('upper_arm') + '001']: [D('forearm'), `lowerarm_${s}`],
+    [D('forearm')]: [D('forearm') + '001', `hand_${s}`], [D('forearm') + '001']: [D('hand'), `hand_${s}`], [D('hand')]: [D('f_middle01'), `middle_01_${s}`] });
+  const fingers = [['f_index', 'index', 1], ['thumb', 'thumb', 1], ['f_middle', 'middle', 2], ['f_ring', 'ring', 3], ['f_pinky', 'pinky', 4]];
+  for (let p = 1; p <= 4; p++) { PARENT[D(`palm0${p}`)] = D('hand'); MAP[D(`palm0${p}`)] = `hand_${s}`; }
+  for (const [rf, uf, palm] of fingers) for (let i = 1; i <= 3; i++) {
+    const t = `DEF-${rf}0${i}${S}`;
+    PARENT[t] = i === 1 ? D(`palm0${palm}`) : `DEF-${rf}0${i - 1}${S}`;
+    MAP[t] = `${uf}_0${i}_${s}`;
+    DIR[t] = [i < 3 ? `DEF-${rf}0${i + 1}${S}` : null, `${uf}_0${i + 1}${i === 3 ? '_leaf' : ''}_${s}`];
+  }
+  for (const n of Object.keys(MAP)) if (n.endsWith(S) && /^DEF-/.test(n)) SIDE[n] = S;
+  for (const n of ['EyeL', 'EyeR']) SIDE[n] = n.at(-1);
+}
+const missingMap = [...used].filter((n) => !MAP[n]);
+log('used', used.size, 'unmapped', missingMap.join(','));
+
+// ---------- 3. запекание геометрии в позе покоя ----------
+const ref = meshes.find((m) => m.name === 'Body') ?? meshes[0];
+const refBone = (n) => ref.skeleton.bones.find((b) => b.name === n);
+const restW = {}; // мировые матрицы (до масштаба)
+for (const n of used) { const b = refBone(n); if (!b) throw new Error('no bone ' + n); restW[n] = b.matrixWorld.clone(); }
+const ORDER = ['root'];
+const addKids = (p) => { for (const n of Object.keys(PARENT)) if (PARENT[n] === p && used.has(n) && !ORDER.includes(n)) { ORDER.push(n); addKids(n); } };
+addKids('root');
+const notOrdered = [...used].filter((n) => !ORDER.includes(n)); if (notOrdered.length) throw new Error('not in hierarchy: ' + notOrdered);
+const idx = Object.fromEntries(ORDER.map((n, i) => [n, i]));
+
+const raw = []; const box = new THREE.Box3(); const v = new THREE.Vector3(), nn = new THREE.Vector3();
+for (const m of meshes) {
+  m.skeleton.update();
+  const g = m.geometry, P = g.attributes.position, N = g.attributes.normal, UV = g.attributes.uv, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight;
+  const bm = m.skeleton.boneMatrices, pre = m.bindMatrix, post = new THREE.Matrix4().multiplyMatrices(m.matrixWorld, m.bindMatrixInverse);
+  const pos = new Float32Array(P.count * 3), nor = new Float32Array(P.count * 3), sIdx = new Uint16Array(P.count * 4), sW = new Float32Array(P.count * 4);
+  const acc = new THREE.Matrix4(), full = new THREE.Matrix4(), nm = new THREE.Matrix3();
+  for (let i = 0; i < P.count; i++) {
+    acc.elements.fill(0);
+    for (let k = 0; k < 4; k++) {
+      const w = SW.getComponent(i, k); const bi = SI.getComponent(i, k);
+      if (w > 0) { for (let e = 0; e < 16; e++) acc.elements[e] += w * bm[bi * 16 + e]; }
+      const name = m.skeleton.bones[bi].name;
+      sIdx[i * 4 + k] = w > 0 ? idx[name] : 0; sW[i * 4 + k] = w;
+    }
+    full.multiplyMatrices(post, acc).multiply(pre);
+    v.fromBufferAttribute(P, i).applyMatrix4(full); pos.set([v.x, v.y, v.z], i * 3); box.expandByPoint(v);
+    nm.getNormalMatrix(full); nn.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); nor.set([nn.x, nn.y, nn.z], i * 3);
+  }
+  const fullIndex = g.index ? Array.from(g.index.array) : [...Array(P.count).keys()];
+  if (Array.isArray(m.material)) { // деталь с несколькими материалами — делим по группам
+    for (const gr of g.groups) {
+      raw.push({ name: m.name + '#' + gr.materialIndex, mat: m.material[gr.materialIndex], pos: pos.slice(), nor: nor.slice(), uv: UV.array.slice(), sIdx: sIdx.slice(), sW: sW.slice(),
+        index: fullIndex.slice(gr.start, gr.start + gr.count), count: P.count });
+    }
+  } else raw.push({ name: m.name, mat: m.material, pos, nor, uv: UV.array.slice(), sIdx, sW, index: fullIndex, count: P.count });
+}
+const H = box.max.y - box.min.y, S = HEIGHT / H, X0 = (box.max.x + box.min.x) / 2, Z0 = (box.max.z + box.min.z) / 2, Y0 = box.min.y;
+log('raw height', H.toFixed(1), 'scale', S.toExponential(3), 'center', X0.toFixed(1), Z0.toFixed(1), 'floor', Y0.toFixed(1));
+const toM = (p) => p.set((p.x - X0) * S, (p.y - Y0) * S, (p.z - Z0) * S);
+
+// ---------- 4. новый скелет ----------
+const restPos = {}, restQ = {};
+restPos.root = new THREE.Vector3(); restQ.root = new THREE.Quaternion();
+for (const n of used) { const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(); restW[n].decompose(p, q, s); restPos[n] = toM(p); restQ[n] = q; }
+const bones = {}, boneArr = [];
+for (const n of ORDER) {
+  const b = new THREE.Bone(); b.name = n; bones[n] = b; boneArr.push(b);
+  const par = PARENT[n];
+  if (par) {
+    bones[par].add(b);
+    const pInv = new THREE.Matrix4().compose(restPos[par], restQ[par], new THREE.Vector3(1, 1, 1)).invert();
+    const local = pInv.multiply(new THREE.Matrix4().compose(restPos[n], restQ[n], new THREE.Vector3(1, 1, 1)));
+    local.decompose(b.position, b.quaternion, b.scale);
+  }
+}
+const root = bones.root;
+const group = new THREE.Group(); group.name = 'Paladin'; group.add(root); group.updateMatrixWorld(true);
+const inverses = boneArr.map((b) => b.matrixWorld.clone().invert());
+const skeleton = new THREE.Skeleton(boneArr, inverses);
+
+// ---------- 5. меши по материалам ----------
+const byMat = new Map();
+for (const r of raw) {
+  const pos = r.pos; for (let i = 0; i < r.count; i++) { v.fromArray(pos, i * 3); toM(v); v.toArray(pos, i * 3); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(r.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(r.nor, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(r.uv, 2)); g.setAttribute('skinIndex', new THREE.BufferAttribute(r.sIdx, 4));
+  g.setAttribute('skinWeight', new THREE.BufferAttribute(r.sW, 4));
+  g.setIndex(r.index);
+  const key = r.mat.name; if (!byMat.has(key)) byMat.set(key, { mat: r.mat, geos: [], parts: [] });
+  byMat.get(key).geos.push(g); byMat.get(key).parts.push(r.name);
+}
+for (const [name, { mat, geos, parts }] of byMat) {
+  const merged = mergeGeometries(geos, false);
+  const before = merged.attributes.position.count;
+  const geo = mergeVertices(merged, 1e-5); // одинаковые вершины соседних треугольников — в одну
+  log('  merge', name, before, '->', geo.attributes.position.count, 'tris', geo.index.count / 3);
+  const src = mat.map?.isTexture ? mat.map : null;
+  const m = new THREE.MeshStandardMaterial({ name, map: src ?? null, roughness: 0.8, metalness: 0 });
+  if (src) { src.userData.mimeType = /Hair/.test(name) ? 'image/png' : 'image/jpeg'; src.colorSpace = THREE.SRGBColorSpace; }
+  if (/Hair/.test(name)) { m.alphaTest = 0.5; m.side = THREE.DoubleSide; }
+  if (/Crystal/.test(name)) { m.transparent = true; m.opacity = 0.15; m.map = null; m.color.set('#ffffff'); }
+  const sm = new THREE.SkinnedMesh(geo, m); sm.name = name.replace('Stylized_Paladin_', '');
+  group.add(sm); sm.bind(skeleton, new THREE.Matrix4());
+  log('mesh', sm.name, 'verts', geo.attributes.position.count, 'parts', parts.length, 'map', src ? src.image?.width : '-');
+}
+
+// ---------- 6. пересчёт анимаций ----------
+const ual = await new GLTFLoader().loadAsync('/src.glb');
+const srcM = ual.scene; srcM.updateMatrixWorld(true);
+const sb = (n) => srcM.getObjectByName(n);
+const wq = (o) => o.getWorldQuaternion(new THREE.Quaternion()), wp = (o) => o.getWorldPosition(new THREE.Vector3());
+// кадры источника в позе покоя
+const sRestQ = {}, sRestP = {}; srcM.traverse((o) => { if (o.isBone) { sRestQ[o.name] = wq(o); sRestP[o.name] = wp(o); } });
+const tP = (n) => restPos[n];
+function frame(dir, side) { // ортонормальный базис: X — по кости, Y — вспомогательный
+  const x = dir.clone().normalize(); const y = side.clone().addScaledVector(x, -side.dot(x)).normalize(); const z = new THREE.Vector3().crossVectors(x, y);
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
+const sideVec = (S, getP, idxN, pinkyN) => getP(idxN).clone().sub(getP(pinkyN));
+const A = {}; // поправка позы покоя: поворот кости паладина в позу кости источника
+for (const n of ORDER.slice(1)) {
+  const d = DIR[n];
+  if (!d || !d[0] || !sRestP[d[1]] || !tP(d[0])) continue;
+  const tDir = tP(d[0]).clone().sub(tP(n)), sDir = sRestP[d[1]].clone().sub(sRestP[MAP[n]]);
+  let tSide, sSide;
+  const s = SIDE[n];
+  if (s && /arm|hand|shoulder|palm|f_|thumb/.test(n)) {
+    tSide = sideVec(s, tP, `DEF-f_index01${s}`, `DEF-f_pinky01${s}`); sSide = sideVec(s, (k) => sRestP[k], `index_01_${s.toLowerCase()}`, `pinky_01_${s.toLowerCase()}`);
+  } else { tSide = new THREE.Vector3(0, 0, 1); sSide = new THREE.Vector3(0, 0, 1); if (Math.abs(tDir.clone().normalize().z) > 0.8) { tSide.set(1, 0, 0); sSide.set(1, 0, 0); } }
+  A[n] = frame(sDir, sSide).multiply(frame(tDir, tSide).invert());
+}
+for (const n of ORDER.slice(1)) if (!A[n]) { let p = PARENT[n]; while (p && !A[p]) p = PARENT[p]; A[n] = p ? A[p].clone() : new THREE.Quaternion(); }
+const hipRatio = restPos['DEF-spine'].y / (sRestP.pelvis.y - sRestP.root.y);
+log('hipRatio', hipRatio.toFixed(3));
+
+const mixer = new THREE.AnimationMixer(srcM);
+const clips = [];
+for (const clip of ual.animations) {
+  mixer.stopAllAction(); mixer.uncacheRoot(srcM);
+  const act = mixer.clipAction(clip); act.setLoop(THREE.LoopOnce); act.clampWhenFinished = true; act.play();
+  const N = Math.max(2, Math.round(clip.duration * FPS) + 1);
+  const times = new Float32Array(N); const qv = Object.fromEntries(ORDER.map((n) => [n, new Float32Array(N * 4)]));
+  const rootP = new Float32Array(N * 3), hipP = new Float32Array(N * 3);
+  const r0 = sRestP.root, pel0 = sRestP.pelvis.clone().sub(r0);
+  for (let f = 0; f < N; f++) {
+    const t = Math.min(clip.duration, f / FPS); times[f] = t;
+    mixer.setTime(t); srcM.updateMatrixWorld(true);
+    const worldQ = { root: new THREE.Quaternion() };
+    for (const n of ORDER) {
+      let q;
+      if (n === 'root') q = new THREE.Quaternion();
+      else { const s = MAP[n]; q = wq(sb(s)).multiply(sRestQ[s].clone().invert()).multiply(A[n]).multiply(restQ[n]); }
+      worldQ[n] = q;
+      const local = n === 'root' ? q : worldQ[PARENT[n]].clone().invert().multiply(q);
+      local.toArray(qv[n], f * 4);
+    }
+    const R = wp(sb('root')); R.toArray(rootP, f * 3);
+    const off = wp(sb('pelvis')).sub(R).sub(pel0).multiplyScalar(hipRatio).add(restPos['DEF-spine']);
+    off.toArray(hipP, f * 3);
+  }
+  const tracks = ORDER.map((n) => new THREE.QuaternionKeyframeTrack(`${n}.quaternion`, times, qv[n]));
+  tracks.push(new THREE.VectorKeyframeTrack('root.position', times, rootP));
+  tracks.push(new THREE.VectorKeyframeTrack('DEF-spine.position', times, hipP));
+  clips.push(new THREE.AnimationClip(clip.name, clip.duration, tracks));
+}
+log('clips', clips.map((c) => c.name + ':' + c.duration.toFixed(2)).join(' '));
+
+// ---------- 7. экспорт ----------
+const glb = await new GLTFExporter().parseAsync(group, { binary: true, animations: clips });
+const bytes = new Uint8Array(glb); let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+window.out = btoa(s);
+log('glb bytes', bytes.length);
+} catch (e) { log('ERROR', e.stack); window.out = ''; }
+window.logs = logs;
+</script>

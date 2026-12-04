@@ -20,7 +20,10 @@ export const CONFIG = {
 
   // Персонаж.
   player: {
-    model: 'assets/characters/ual/Character.glb', // модель + анимации Quaternius (UAL)
+    // Модель + анимации. Паладин — анимации Quaternius (UAL), пересчитанные под его скелет (tools/paladin).
+    // Запасной вариант — жёлтый манекен: поменяй строки model и sword.bone на закомментированные.
+    model: 'assets/characters/paladin/Paladin.glb',
+    // model: 'assets/characters/ual/Character.glb',
     scale: 1,
     radius: 0.35,       // радиус для столкновений, м
     jogSpeed: 4.5,      // WASD
@@ -100,7 +103,8 @@ export const CONFIG = {
     },
     // Меч в правой руке (виден в бою). Кость ищется по имени.
     rootBone: 'root', // кость, которая едет в анимациях с root motion
-    sword: { bone: /^hand_r$/, length: 0.9, offset: [0, 0, 0], rotationDeg: [0, 0, 0] },
+    sword: { bone: /^DEF-handR$/, length: 0.9, offset: [0, 0, 0], rotationDeg: [0, 0, 0] },
+    // sword: { bone: /^hand_r$/, length: 0.9, offset: [0, 0, 0], rotationDeg: [0, 0, 0] }, // для манекена
   },
 
   // Солнце: откуда светит (направление НА солнце) и тени.
