@@ -22,18 +22,20 @@ export function createScene(level, cfg, quality) {
   scene.background = horizon;
   // Туман прячет край пола и делает даль светлее — видно горизонт, как в Spellbreak.
   scene.fog = new THREE.Fog(horizon, sky.fogNear ?? 30, sky.fogFar ?? 75);
-  scene.add(createSky(sky.top ?? '#7fa3cf', horizon));
+  const haze = sky.haze ? setupHaze(sky.haze) : null; // оранжевая дымка у земли вдали
+  scene.add(createSky(sky.top ?? '#7fa3cf', horizon, haze));
 
-  // Рассеянный свет (небо сверху, пол снизу) + солнце с тенью.
-  scene.add(new THREE.HemisphereLight('#b4c4dc', '#3a4556', 2.0));
-  const sun = new THREE.DirectionalLight('#fff6e8', 4.2);
-  const [dx, dy, dz] = cfg.sun.direction;
+  // Рассеянный свет (небо сверху, земля снизу) + солнце с тенью. Цвета и сила — level.lighting.
+  const L = level.lighting ?? {};
+  scene.add(new THREE.HemisphereLight(L.sky ?? '#b4c4dc', L.ground ?? '#3a4556', L.hemiIntensity ?? 2.0));
+  const sun = new THREE.DirectionalLight(L.sun ?? '#fff6e8', L.sunIntensity ?? 4.2);
+  const [dx, dy, dz] = L.sunDirection ?? cfg.sun.direction;
   sun.userData.dir = new THREE.Vector3(dx, dy, dz).normalize();
   if (cfg.sun.shadows) {
     sun.castShadow = true;
     sun.shadow.mapSize.set(quality.shadowMap, quality.shadowMap);
     const a = cfg.sun.shadowArea;
-    Object.assign(sun.shadow.camera, { left: -a, right: a, top: a, bottom: -a, near: 1, far: 80 });
+    Object.assign(sun.shadow.camera, { left: -a, right: a, top: a, bottom: -a, near: 1, far: 160 });
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.02;
   }
@@ -52,11 +54,37 @@ export function createScene(level, cfg, quality) {
 /** Солнце и область теней ездят за игроком — тени чёткие при маленькой карте теней. */
 export function followSun(sun, target) {
   sun.target.position.copy(target);
-  sun.position.copy(target).addScaledVector(sun.userData.dir, 30);
+  sun.position.copy(target).addScaledVector(sun.userData.dir, 70); // далеко — чтобы тени давали и высокие объекты
+}
+
+/**
+ * Дымка у земли вдали (level.sky.haze): тёплый воздух над землёй. Рядом с героем её нет (start, м),
+ * дальше гуще (density), выше над землёй — прозрачнее (falloff), сильнее amount — не бывает.
+ * Встраивается в туман Three.js, поэтому действует на всё, у чего туман включён.
+ */
+function setupHaze(h) {
+  const c = new THREE.Color(h.color ?? '#f0b06a'), num = (v) => Number(v).toFixed(5);
+  const color = `linearToOutputTexel( vec4( ${num(c.r)}, ${num(c.g)}, ${num(c.b)}, 1.0 ) ).rgb`;
+  const S = THREE.ShaderChunk;
+  S.fog_pars_vertex = S.fog_pars_vertex.replace('varying float vFogDepth;', 'varying float vFogDepth;\n\tvarying vec3 vHazeWorld;');
+  S.fog_vertex = S.fog_vertex.replace('vFogDepth = - mvPosition.z;', 'vFogDepth = - mvPosition.z;\n\tvHazeWorld = cameraPosition + mvPosition.xyz * mat3( viewMatrix );');
+  S.fog_pars_fragment = S.fog_pars_fragment.replace('varying float vFogDepth;', 'varying float vFogDepth;\n\tvarying vec3 vHazeWorld;');
+  S.fog_fragment += `
+#ifdef USE_FOG
+	{
+		float hzD = length( vHazeWorld.xz - cameraPosition.xz );
+		float hz = ( 1.0 - exp( - max( hzD - ${num(h.start ?? 12)}, 0.0 ) * ${num(h.density ?? 0.018)} ) )
+			* exp( - max( vHazeWorld.y, 0.0 ) * ${num(h.falloff ?? 0.3)} );
+		gl_FragColor.rgb = mix( gl_FragColor.rgb, ${color}, hz * ${num(h.amount ?? 0.6)} );
+	}
+#endif`;
+  // на небе — полоса у горизонта того же цвета, чтобы земля и небо сходились без шва
+  const sky = `gl_FragColor.rgb = mix( gl_FragColor.rgb, ${color}, ${num(h.amount ?? 0.6)} * ( 1.0 - smoothstep( -0.02, ${num(h.skyHeight ?? 0.12)}, normalize( vSkyDir ).y ) ) );`;
+  return { sky };
 }
 
 /** Небо: большая сфера с градиентом (сверху синее, у горизонта светлее). Ездит за камерой. */
-function createSky(topColor, horizon) {
+function createSky(topColor, horizon, haze = null) {
   const geo = new THREE.SphereGeometry(300, 16, 12);
   const top = new THREE.Color(topColor);
   const colors = [];
@@ -70,6 +98,12 @@ function createSky(topColor, horizon) {
   const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
     vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false,
   }));
+  if (haze) mesh.material.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSkyDir;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkyDir = position;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSkyDir;')
+      .replace('#include <colorspace_fragment>', '#include <colorspace_fragment>\n' + haze.sky);
+  };
   mesh.name = 'Sky';
   mesh.renderOrder = -1;
   mesh.onBeforeRender = (r, s, camera) => mesh.position.copy(camera.position);

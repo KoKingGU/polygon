@@ -23,6 +23,9 @@ export const CONFIG = {
     model: 'assets/characters/ual/Character.glb', // модель + анимации Quaternius (UAL)
     scale: 1,
     radius: 0.35,       // радиус для столкновений, м
+    stepHeight: 0.45,   // на что можно шагнуть (камень, ступенька), м; выше — препятствие
+    stepUpSpeed: 4,     // как быстро поднимается на ступеньку, м/с
+    gravity: 20,        // как быстро опускается со ступеньки вниз, м/с²
     jogSpeed: 4.5,      // WASD
     sprintSpeed: 7.5,   // WASD + Shift
     crouchSpeed: 1.8,   // присев (C — переключатель)
@@ -116,14 +119,20 @@ export const CONFIG = {
   sun: {
     direction: [0.696, 0.707, -0.123],
     shadows: true,
-    shadowArea: 20,     // половина стороны квадрата с тенями вокруг игрока, м
+    shadowArea: 30,     // половина стороны квадрата с тенями вокруг игрока, м
   },
 
   // Графика. Для слабого ноутбука: pixelRatio 1 и без сглаживания.
   // Можно переопределить в адресе: ?quality=high или ?quality=low
+  // bloom — свечение вокруг ярких мест. Включено только на high (?quality=high): на ноутбуке автора
+  // оно роняло FPS с 60 до 30–40. Без свечения кадр рисуется напрямую, быстрее.
   graphics: {
-    low:  { pixelRatio: 0.75, antialias: false, shadowMap: 512 },
-    normal: { pixelRatio: 1, antialias: false, shadowMap: 1024 },
-    high: { pixelRatio: 2, antialias: true, shadowMap: 2048 },
+    low:  { pixelRatio: 0.75, antialias: false, shadowMap: 512, bloom: false },
+    normal: { pixelRatio: 1, antialias: false, shadowMap: 2048, bloom: false },
+    high: { pixelRatio: 2, antialias: true, shadowMap: 2048, bloom: true },
+    // strength — сила свечения, radius — насколько широко расплывается,
+    // threshold — с какой яркости начинает светиться (меньше — светится больше мест);
+    // resolution — в каком разрешении считать свечение (0.25 — четверть экрана, быстрее; 0.5 — половина).
+    bloom: { strength: 0.45, radius: 0.55, threshold: 0.85, resolution: 0.25 },
   },
 };

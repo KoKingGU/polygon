@@ -13,6 +13,8 @@ import {
 } from './engine/world.js';
 import { CharacterView } from './engine/character.js';
 import { CameraRig } from './engine/camera_rig.js';
+import { buildZones } from './engine/zones.js';
+import { createPost } from './engine/post.js';
 
 const V = window.GAME_VERSION && !window.GAME_VERSION.startsWith('__') ? window.GAME_VERSION : 'dev';
 const bust = (url) => (V === 'dev' ? url : `${url}?v=${encodeURIComponent(V)}`);
@@ -31,12 +33,19 @@ async function start() {
   const level = await (await fetch(bust('data/level.json'))).json();
   const renderer = createRenderer(document.body, quality);
   const { scene, sun, floor, objects } = createScene(level, CONFIG, quality);
+  const zonesReady = buildZones(scene, level.zones, makeBox, bust, renderer); // локации на полигоне
+  // Цветокоррекция: «кино» (ACES) или как есть; яркость — exposure. Задаётся в level.lighting.
+  const L = level.lighting ?? {};
+  renderer.toneMapping = L.toneMapping === 'aces' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+  renderer.toneMappingExposure = L.exposure ?? 1;
   const loader = new GLTFLoader();
 
-  const [gltf, { boxes, enemies }] = await Promise.all([
+  const [gltf, { boxes, enemies }, zones] = await Promise.all([
     loader.loadAsync(bust(CONFIG.player.model)),
     buildObjects(objects, level.objects ?? [], loader, makeBox),
+    zonesReady,
   ]);
+  boxes.push(...zones.boxes);
   const view = new CharacterView(gltf, CONFIG.player);
   scene.add(view.root);
   const player = new PlayerLogic(CONFIG.player, level.spawn ?? [0, 0, 0], view.animLengths(), view.rootMotion);
@@ -48,13 +57,15 @@ async function start() {
   input.setPointerLockTarget(renderer.domElement);
   const target = new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z);
   rig.snapTo(target);
+  const post = createPost(renderer, scene, rig.camera, quality.bloom ? CONFIG.graphics.bloom : null);
 
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
+    post.setSize(window.innerWidth, window.innerHeight);
     rig.resize(window.innerWidth / window.innerHeight);
   });
 
-  if (new URLSearchParams(location.search).has('debug')) window.game = { player, view, rig, enemies }; // для отладки в консоли
+  if (new URLSearchParams(location.search).has('debug')) window.game = { player, view, rig, enemies, scene, renderer, boxes, zones }; // для отладки в консоли
   ui.loading.remove();
   const clock = new THREE.Clock();
   let frames = 0, fpsTime = 0;
@@ -73,9 +84,10 @@ async function start() {
       attack: input.justPressed('attack'),
       die: input.justPressed('die'),
       aimAtCamera: true,
-    }, { boxes, enemies });
+    }, { boxes, enemies, groundHeight: zones.groundHeight });
     for (const e of hits) hitDummy(e, player.pos.x, player.pos.z);
     updateDummies(enemies, dt);
+    zones.update(dt);
     updateTargetMarker(marker, player.target);
     view.sync(player, dt);
 
@@ -83,7 +95,7 @@ async function start() {
     rig.update(target, dt);
     followFloor(floor, target);
     followSun(sun, target);
-    renderer.render(scene, rig.camera);
+    post.render();
 
     if (input.justPressed('debug')) ui.fps.hidden = !ui.fps.hidden;
     frames++; fpsTime += dt;

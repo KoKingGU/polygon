@@ -55,6 +55,7 @@ export class PlayerLogic {
     const [x, y, z] = this.spawn;
     this.pos = { x, y, z };
     this.vel = { x: 0, z: 0 };
+    this.vy = 0;           // скорость по вертикали (спуск со ступеньки), м/с
     this.facing = (this.cfg.startFacingDeg * Math.PI) / 180; // 0 — смотрит в +Z
     this.state = 'move';
     this.t = 0;            // время в текущем состоянии, с
@@ -109,7 +110,7 @@ export class PlayerLogic {
     // ---------- смерть ----------
     if (this.state === 'dead') {
       this._push(0, dt);
-      this._collide(dt, world.boxes ?? []);
+      this._collide(dt, world);
       if (this.t >= this.len('death') + c.respawnAfter) this.respawn();
       return out;
     }
@@ -230,7 +231,7 @@ export class PlayerLogic {
       this._moveState(dt, dir, moving, input);
     }
 
-    this._collide(dt, world.boxes ?? []);
+    this._collide(dt, world);
     return out;
   }
 
@@ -471,9 +472,21 @@ export class PlayerLogic {
     this.vel.z = moveToward(this.vel.z, Math.cos(this.facing) * speed, step);
   }
 
-  _collide(dt, boxes) {
+  _collide(dt, world) {
     this.pos.x += this.vel.x * dt;
     this.pos.z += this.vel.z * dt;
-    resolveCircle(this.pos, this.cfg.radius, boxes);
+    resolveCircle(this.pos, this.cfg.radius, world.boxes ?? []);
+    // Высота под ногами: низкие предметы (круглый камень, блоки, мелкие камни) — как ступеньки.
+    // groundHeight(x, z, maxY) даёт движок; выше maxY (ступенька выше stepHeight) — не учитывается.
+    const c = this.cfg, gh = world.groundHeight;
+    const g = gh ? gh(this.pos.x, this.pos.z, this.pos.y + (c.stepHeight ?? 0.45)) : 0;
+    if (g >= this.pos.y) { // вверх — быстро, но не рывком
+      this.pos.y = Math.min(g, this.pos.y + (c.stepUpSpeed ?? 4) * dt);
+      this.vy = 0;
+    } else {               // вниз — падение с ускорением
+      this.vy = (this.vy ?? 0) - (c.gravity ?? 20) * dt;
+      this.pos.y = Math.max(g, this.pos.y + this.vy * dt);
+      if (this.pos.y === g) this.vy = 0;
+    }
   }
 }

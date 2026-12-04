@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Запекание текстур руин</title>
+<p>Рисует текстуры локации «руины» и кладёт их в window.out (имя → dataURL). Сохраняет tools/ruins/bake.py.</p>
+<script type="module">
+import * as T from './proctex.js';
+
+const out = {};
+const save = (name, cv, type = 'image/jpeg', q = 0.9) => { out[name] = cv.toDataURL(type, q); };
+
+// ---------- камень (плитка) ----------
+const stone = T.stoneTile(1024, 101);
+save('stone_color.jpg', stone.color); save('stone_normal.jpg', stone.normal, 'image/jpeg', 0.95);
+
+// ---------- колонны: 3 варианта резьбы ----------
+const SW = 768, SH = 2048;      // пропорции лицевой стороны колонны ≈ 1 : 2.7
+const ARCH = 0.14;              // доля высоты, которую занимает закруглённый верх
+function stelePath(m, inset) {  // контур лицевой стороны (прямоугольник + полукруглый верх)
+  const x0 = inset, x1 = SW - inset, y1 = SH - inset, top = SH * ARCH + inset * 0.4;
+  m.beginPath();
+  m.moveTo(x0, y1); m.lineTo(x0, top);
+  m.ellipse(SW / 2, top, (x1 - x0) / 2, SH * ARCH - inset * 0.6, 0, Math.PI, 0);
+  m.lineTo(x1, y1);
+}
+function steleDesign(variant) {
+  return (m, w, h, r) => {
+    m.lineWidth = w * 0.0352; stelePath(m, w * 0.06); m.stroke();          // рамка
+    m.lineWidth = w * 0.0160; stelePath(m, w * 0.1); m.stroke();            // вторая тонкая
+    // эмблема в арке
+    const ex = w / 2, ey = h * (ARCH * 0.95 + 0.05), er = w * 0.24;
+    m.lineWidth = w * 0.0288;
+    m.beginPath(); m.arc(ex, ey, er, 0, Math.PI * 2); m.stroke();
+    if (variant === 0) { // спираль
+      m.beginPath(); for (let a = 0; a < Math.PI * 6; a += 0.05) { const rr = er * 0.85 * (a / (Math.PI * 6)); m.lineTo(ex + Math.cos(a) * rr, ey + Math.sin(a) * rr); } m.stroke();
+    } else if (variant === 1) { // лучи
+      for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; m.beginPath(); m.moveTo(ex + Math.cos(a) * er * 0.3, ey + Math.sin(a) * er * 0.3); m.lineTo(ex + Math.cos(a) * er * 0.85, ey + Math.sin(a) * er * 0.85); m.stroke(); }
+      m.beginPath(); m.arc(ex, ey, er * 0.22, 0, Math.PI * 2); m.fill();
+    } else { // глаз / рыба-знак
+      m.beginPath(); m.ellipse(ex, ey, er * 0.75, er * 0.4, 0, 0, Math.PI * 2); m.stroke();
+      m.beginPath(); m.arc(ex, ey, er * 0.18, 0, Math.PI * 2); m.fill();
+    }
+    // разделитель
+    const y0 = ey + er + w * 0.08;
+    m.lineWidth = w * 0.0224; m.beginPath(); m.moveTo(w * 0.14, y0); m.lineTo(w * 0.86, y0); m.stroke();
+    // столбцы знаков
+    const cols = variant === 1 ? 3 : 2, gx0 = w * 0.18, gx1 = w * 0.82, yEnd = h * 0.86, gs = (gx1 - gx0) / cols * 0.62;
+    m.lineWidth = w * 0.0256;
+    for (let c = 0; c < cols; c++) {
+      const cx = gx0 + (c + 0.5) * (gx1 - gx0) / cols;
+      for (let y = y0 + gs * 0.9; y < yEnd - gs * 0.5; y += gs * 1.25) T.glyph(m, cx, y, gs, r);
+      if (c > 0) { m.lineWidth = w * 0.0128; m.beginPath(); m.moveTo(gx0 + c * (gx1 - gx0) / cols, y0 + w * 0.05); m.lineTo(gx0 + c * (gx1 - gx0) / cols, yEnd); m.stroke(); m.lineWidth = w * 0.0256; }
+    }
+    // узорная полоса внизу (зигзаг)
+    const by = h * 0.9; m.lineWidth = w * 0.0224;
+    m.beginPath(); for (let x = w * 0.14, k = 0; x <= w * 0.86; x += w * 0.06, k++) m.lineTo(x, by + (k % 2 ? w * 0.04 : -w * 0.04)); m.stroke();
+  };
+}
+for (let v = 0; v < 3; v++) {
+  // трещины в нижней части: снизу вверх и от боковых краёв
+  const cracks = (m, w, h, r) => T.drawCracks(m, w, r, [
+    ...[0, 1, 2].map(() => [w * (0.12 + r() * 0.76), h, -Math.PI / 2 + (r() - 0.5) * 0.9, h * (0.1 + r() * 0.2), w * 0.011]),
+    ...[0, 1].map(() => { const left = r() < 0.5; return [left ? 0 : w, h * (0.62 + r() * 0.3), (left ? 0 : Math.PI) + (r() - 0.5) * 0.9, w * (0.3 + r() * 0.35), w * 0.009]; }),
+  ]);
+  const s = T.carvedStone(SW, SH, 200 + v * 17, steleDesign(v), { freq: 2.2, depth: 1.0, normal: 9, cracks });
+  save(`stele${v}_color.jpg`, s.color); save(`stele${v}_normal.jpg`, s.normal, 'image/jpeg', 0.95);
+}
+
+// ---------- круглый камень ----------
+const DS = 2048;
+const disc = T.carvedStone(DS, DS, 333, (m, w, h, r) => {
+  const cx = w / 2, cy = h / 2, R = w * 0.49;
+  const ring = (k, lw) => { m.lineWidth = w * lw; m.beginPath(); m.arc(cx, cy, R * k, 0, Math.PI * 2); m.stroke(); };
+  ring(0.985, 0.006); ring(0.9, 0.008); ring(0.76, 0.008); ring(0.6, 0.006); ring(0.47, 0.01);
+  // блоки по внешнему кольцу
+  m.lineWidth = w * 0.0080;
+  for (let k = 0; k < 24; k++) { const a = (k / 24) * Math.PI * 2 + 0.05; m.beginPath(); m.moveTo(cx + Math.cos(a) * R * 0.9, cy + Math.sin(a) * R * 0.9); m.lineTo(cx + Math.cos(a) * R * 0.985, cy + Math.sin(a) * R * 0.985); m.stroke(); }
+  // пояс знаков
+  const n = 26;
+  m.lineWidth = w * 0.0104;
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2;
+    m.save(); m.translate(cx + Math.cos(a) * R * 0.83, cy + Math.sin(a) * R * 0.83); m.rotate(a + Math.PI / 2);
+    T.glyph(m, 0, 0, R * 0.095, r); m.restore();
+  }
+  // волна между кольцами 0.6–0.76
+  m.lineWidth = w * 0.0096; m.beginPath();
+  for (let a = 0; a <= Math.PI * 2 + 0.01; a += 0.01) { const rr = R * (0.68 + 0.05 * Math.sin(a * 18)); m.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+  m.stroke();
+  // тройная спираль в центре
+  m.lineWidth = w * 0.0176;
+  for (let s = 0; s < 3; s++) {
+    const a0 = (s / 3) * Math.PI * 2;
+    m.beginPath();
+    for (let t = 0; t <= 1; t += 0.005) {
+      const ang = a0 + t * Math.PI * 3.2, rr = R * 0.42 * (1 - t) + R * 0.03;
+      const ox = cx + Math.cos(a0) * R * 0.17, oy = cy + Math.sin(a0) * R * 0.17;
+      m.lineTo(ox + Math.cos(ang) * rr * 0.55, oy + Math.sin(ang) * rr * 0.55);
+    }
+    m.stroke();
+  }
+  m.beginPath(); m.arc(cx, cy, R * 0.05, 0, Math.PI * 2); m.fill();
+  // трещины
+  m.lineWidth = w * 0.0064;
+  for (let k = 0; k < 7; k++) {
+    let a = r() * Math.PI * 2, rr = R * (0.15 + r() * 0.5), x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+    m.beginPath(); m.moveTo(x, y);
+    for (let j = 0; j < 14; j++) { a += (r() - 0.5) * 0.9; x += Math.cos(a) * R * 0.04; y += Math.sin(a) * R * 0.04; m.lineTo(x, y); }
+    m.stroke();
+  }
+}, { light: '#e8dfcb', mid: '#c9bfac', shade: '#9997ad', freq: 3, depth: 1.1, normal: 12, lichenAmount: 0.35 });
+save('disc_color.jpg', disc.color); save('disc_normal.jpg', disc.normal, 'image/jpeg', 0.95);
+
+// ---------- земля ----------
+const grass = T.groundTile(1024, 501, 'grass');
+save('grass_color.jpg', grass.color); save('grass_normal.jpg', grass.normal);
+const dirt = T.groundTile(512, 601, 'dirt');
+save('dirt_color.jpg', dirt.color); save('dirt_normal.jpg', dirt.normal);
+
+// ---------- растительность, кора, частицы ----------
+save('blades.png', T.bladesSprite(256, 256, 701), 'image/png');
+const birch = T.birchBark(512, 801);
+save('birch_color.jpg', birch.color); save('birch_normal.jpg', birch.normal);
+save('fire.png', T.puffSprite(128, 'rgba(255,240,180,1)', 'rgba(255,120,30,0.55)'), 'image/png');
+save('smoke.png', T.puffSprite(128, 'rgba(236,232,226,0.85)', 'rgba(214,208,202,0.35)'), 'image/png');
+
+window.out = out;
+</script>
