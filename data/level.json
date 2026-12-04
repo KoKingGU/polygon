@@ -1,13 +1,24 @@
 {
-  "sky": { "top": "#7fa3cf", "horizon": "#c3d0dd", "fogNear": 30, "fogFar": 75 },
+  "sky": { "top": "#6fa3d2", "horizon": "#c4d9cf", "fogNear": 45, "fogFar": 170 },
+  "lighting": {
+    "toneMapping": "aces", "exposure": 1.0,
+    "sun": "#ffe7b0", "sunIntensity": 3.6, "sunDirection": [0.35, 0.8, -0.5],
+    "sky": "#d8f0b8", "ground": "#3a5a40", "hemiIntensity": 1.7
+  },
   "spawn": [0, 0, 0],
   "floor": {
     "tile": 1.5,
-    "size": 160,
+    "size": 400,
     "colorA": "#4c6a90",
     "colorB": "#435f83",
     "line": "#55739a"
   },
+  "zones": [
+    {
+      "id": "forest", "type": "forest", "center": [0, -60], "size": [100, 150],
+      "path": [[0, 14], [2, -10], [-4, -35], [3, -65], [-2, -95], [1, -130]], "pathWidth": 5, "tile": 4
+    }
+  ],
   "objects": [
     { "id": "dummy", "type": "dummy", "pos": [5, 0, -10] }
   ]

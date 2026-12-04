@@ -121,9 +121,13 @@ export const CONFIG = {
 
   // Графика. Для слабого ноутбука: pixelRatio 1 и без сглаживания.
   // Можно переопределить в адресе: ?quality=high или ?quality=low
+  // bloom — свечение вокруг ярких мест (на low выключено: кадр рисуется напрямую, быстрее).
   graphics: {
-    low:  { pixelRatio: 0.75, antialias: false, shadowMap: 512 },
-    normal: { pixelRatio: 1, antialias: false, shadowMap: 1024 },
-    high: { pixelRatio: 2, antialias: true, shadowMap: 2048 },
+    low:  { pixelRatio: 0.75, antialias: false, shadowMap: 512, bloom: false },
+    normal: { pixelRatio: 1, antialias: false, shadowMap: 1024, bloom: true },
+    high: { pixelRatio: 2, antialias: true, shadowMap: 2048, bloom: true },
+    // strength — сила свечения, radius — насколько широко расплывается,
+    // threshold — с какой яркости начинает светиться (меньше — светится больше мест).
+    bloom: { strength: 0.45, radius: 0.55, threshold: 0.85 },
   },
 };

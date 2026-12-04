@@ -24,16 +24,17 @@ export function createScene(level, cfg, quality) {
   scene.fog = new THREE.Fog(horizon, sky.fogNear ?? 30, sky.fogFar ?? 75);
   scene.add(createSky(sky.top ?? '#7fa3cf', horizon));
 
-  // Рассеянный свет (небо сверху, пол снизу) + солнце с тенью.
-  scene.add(new THREE.HemisphereLight('#b4c4dc', '#3a4556', 2.0));
-  const sun = new THREE.DirectionalLight('#fff6e8', 4.2);
-  const [dx, dy, dz] = cfg.sun.direction;
+  // Рассеянный свет (небо сверху, земля снизу) + солнце с тенью. Цвета и сила — level.lighting.
+  const L = level.lighting ?? {};
+  scene.add(new THREE.HemisphereLight(L.sky ?? '#b4c4dc', L.ground ?? '#3a4556', L.hemiIntensity ?? 2.0));
+  const sun = new THREE.DirectionalLight(L.sun ?? '#fff6e8', L.sunIntensity ?? 4.2);
+  const [dx, dy, dz] = L.sunDirection ?? cfg.sun.direction;
   sun.userData.dir = new THREE.Vector3(dx, dy, dz).normalize();
   if (cfg.sun.shadows) {
     sun.castShadow = true;
     sun.shadow.mapSize.set(quality.shadowMap, quality.shadowMap);
     const a = cfg.sun.shadowArea;
-    Object.assign(sun.shadow.camera, { left: -a, right: a, top: a, bottom: -a, near: 1, far: 80 });
+    Object.assign(sun.shadow.camera, { left: -a, right: a, top: a, bottom: -a, near: 1, far: 160 });
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.02;
   }
@@ -52,7 +53,7 @@ export function createScene(level, cfg, quality) {
 /** Солнце и область теней ездят за игроком — тени чёткие при маленькой карте теней. */
 export function followSun(sun, target) {
   sun.target.position.copy(target);
-  sun.position.copy(target).addScaledVector(sun.userData.dir, 30);
+  sun.position.copy(target).addScaledVector(sun.userData.dir, 70); // далеко — чтобы тени давали и высокие объекты
 }
 
 /** Небо: большая сфера с градиентом (сверху синее, у горизонта светлее). Ездит за камерой. */

@@ -54,6 +54,24 @@ tools/pack_character.py собирает Character.glb из наборов Quate
 vendor/three/           сам Three.js (r170)
 ```
 
+## Локации на полигоне
+
+Локации — участки поверх клетчатого пола (`zones` в `data/level.json`); за их краем полигон идёт дальше клетками,
+рядом можно ставить новые локации.
+
+```json
+{ "id": "forest", "type": "forest", "center": [0, -60], "size": [100, 150],
+  "path": [[0, 14], [2, -10], [-4, -35], [3, -65]], "pathWidth": 5, "tile": 4 }
+```
+
+- `center` / `size` — середина и размер участка (ширина по X, длина по Z), м;
+- `path` — точки тропы, `pathWidth` — её ширина; `tile` — размер повторяющейся плитки травы, м;
+- свои цвета травы и земли: `"colors": { "grass": [...], "dirt": [...] }` (первый — фон, остальные — мазки).
+
+Свет всей карты — `lighting` в `level.json`: цвет и сила солнца (`sun`, `sunIntensity`, `sunDirection`),
+рассеянный свет (`sky`, `ground`, `hemiIntensity`), цветокоррекция `toneMapping: "aces"` и яркость `exposure`.
+Свечение ярких мест (bloom) — `graphics.bloom` в `src/config.js`; на `?quality=low` выключено.
+
 ## Как добавить объект
 
 Открой `data/level.json` и допиши строку в `objects`. `pos` — точка на полу под центром объекта, размеры в метрах.

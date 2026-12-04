@@ -13,6 +13,8 @@ import {
 } from './engine/world.js';
 import { CharacterView } from './engine/character.js';
 import { CameraRig } from './engine/camera_rig.js';
+import { buildZones } from './engine/zones.js';
+import { createPost } from './engine/post.js';
 
 const V = window.GAME_VERSION && !window.GAME_VERSION.startsWith('__') ? window.GAME_VERSION : 'dev';
 const bust = (url) => (V === 'dev' ? url : `${url}?v=${encodeURIComponent(V)}`);
@@ -31,6 +33,11 @@ async function start() {
   const level = await (await fetch(bust('data/level.json'))).json();
   const renderer = createRenderer(document.body, quality);
   const { scene, sun, floor, objects } = createScene(level, CONFIG, quality);
+  buildZones(scene, level.zones); // локации на полигоне (лес и т. д.)
+  // Цветокоррекция: «кино» (ACES) или как есть; яркость — exposure. Задаётся в level.lighting.
+  const L = level.lighting ?? {};
+  renderer.toneMapping = L.toneMapping === 'aces' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+  renderer.toneMappingExposure = L.exposure ?? 1;
   const loader = new GLTFLoader();
 
   const [gltf, { boxes, enemies }] = await Promise.all([
@@ -48,13 +55,15 @@ async function start() {
   input.setPointerLockTarget(renderer.domElement);
   const target = new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z);
   rig.snapTo(target);
+  const post = createPost(renderer, scene, rig.camera, quality.bloom ? CONFIG.graphics.bloom : null);
 
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
+    post.setSize(window.innerWidth, window.innerHeight);
     rig.resize(window.innerWidth / window.innerHeight);
   });
 
-  if (new URLSearchParams(location.search).has('debug')) window.game = { player, view, rig, enemies }; // для отладки в консоли
+  if (new URLSearchParams(location.search).has('debug')) window.game = { player, view, rig, enemies, scene, renderer }; // для отладки в консоли
   ui.loading.remove();
   const clock = new THREE.Clock();
   let frames = 0, fpsTime = 0;
@@ -83,7 +92,7 @@ async function start() {
     rig.update(target, dt);
     followFloor(floor, target);
     followSun(sun, target);
-    renderer.render(scene, rig.camera);
+    post.render();
 
     if (input.justPressed('debug')) ui.fps.hidden = !ui.fps.hidden;
     frames++; fpsTime += dt;
