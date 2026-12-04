@@ -127,7 +127,8 @@ export const CONFIG = {
     normal: { pixelRatio: 1, antialias: false, shadowMap: 1024, bloom: true },
     high: { pixelRatio: 2, antialias: true, shadowMap: 2048, bloom: true },
     // strength — сила свечения, radius — насколько широко расплывается,
-    // threshold — с какой яркости начинает светиться (меньше — светится больше мест).
-    bloom: { strength: 0.45, radius: 0.55, threshold: 0.85 },
+    // threshold — с какой яркости начинает светиться (меньше — светится больше мест);
+    // resolution — в каком разрешении считать свечение (0.25 — четверть экрана, быстрее; 0.5 — половина).
+    bloom: { strength: 0.45, radius: 0.55, threshold: 0.85, resolution: 0.25 },
   },
 };

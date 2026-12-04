@@ -15,12 +15,14 @@ export function createPost(renderer, scene, camera, bloom) {
   }
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  // Свечение считается в половинном разрешении — так в разы дешевле, а на вид почти так же.
+  // Свечение считается в уменьшенном разрешении (bloom.resolution: 0.25 — четверть экрана):
+  // так в разы дешевле, а на вид почти так же — ореол всё равно размытый.
+  const k = bloom.resolution ?? 0.5;
   const pr = renderer.getPixelRatio();
   const pass = new UnrealBloomPass(new THREE.Vector2(256, 256), bloom.strength, bloom.radius, bloom.threshold);
   composer.addPass(pass);
   composer.addPass(new OutputPass()); // tone mapping + sRGB
-  const halfSize = (w, h) => pass.setSize(Math.round((w * pr) / 2), Math.round((h * pr) / 2));
+  const halfSize = (w, h) => pass.setSize(Math.max(64, Math.round(w * pr * k)), Math.max(64, Math.round(h * pr * k)));
   halfSize(window.innerWidth, window.innerHeight); // addPass ставит полный размер — уменьшаем
   return {
     render: () => composer.render(),
