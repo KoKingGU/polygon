@@ -68,6 +68,8 @@ export class PlayerLogic {
     this.phase = 'swing';   // swing — замах, rec — возврат в стойку
     this.swingNext = false;
     this.hitDone = false;
+    this.target = null;     // враг, на которого наведён текущий удар (мягкое наведение)
+    this.pull = 0;          // на сколько метров подтянуться к цели до попадания
     this.clock = 0;         // общее время, с
     this.bufAttack = 0;     // запомненное нажатие удара: сколько секунд ещё действует
     this.bufRoll = 0;       // то же для кувырка
@@ -91,6 +93,7 @@ export class PlayerLogic {
     this.anim.restart = false;
     this.t += dt;
     this.clock += dt;
+    this.world = world; // для наведения на цель при ударе
 
     // Запоминание нажатий: удар или кувырок, нажатые чуть раньше, чем их можно сделать,
     // срабатывают, как только станет можно (в течение inputBuffer секунд).
@@ -190,6 +193,17 @@ export class PlayerLogic {
         const k = this._swingK();
         if (!this._rootMotion(s.anim, dt, c.attackScale, 0, sp)) {
           this._push(k >= s.lunge[0] && k <= s.lunge[1] ? s.lunge[2] : 0, dt);
+        }
+        if (this.target && !this.hitDone) {
+          // Наведение: до попадания доворачиваемся к цели и подтягиваемся (плавно, по синусу).
+          const e = this.target, tg = c.targeting;
+          this.facing = lerpAngle(this.facing, Math.atan2(e.x - this.pos.x, e.z - this.pos.z), Math.min(tg.turnSpeed * dt, 1));
+          if (this.pull > 0 && k < s.hitAt) {
+            const dur = (s.hitAt * this.len(s.anim)) / sp;
+            const v = ((this.pull * Math.PI) / (2 * dur)) * Math.sin((Math.PI * k) / s.hitAt);
+            this.vel.x += Math.sin(this.facing) * v;
+            this.vel.z += Math.cos(this.facing) * v;
+          }
         }
         if (s.step) {
           // Дополнительный шаг вперёд: плавно (синус), всего step[2] метров за долю [step[0], step[1]].
@@ -306,14 +320,58 @@ export class PlayerLogic {
   _startSwing(i, dir, moving, input) {
     this.crouched = false;
     this.armed = true;
-    if (moving) this.facing = Math.atan2(dir.x, dir.z); // бьём туда, куда зажато направление
-    else if (input.aimAtCamera) this.facing = input.cameraYaw + Math.PI; // иначе — куда смотрит камера
+    // Куда хочет бить игрок: туда, куда зажато направление, иначе — куда смотрит камера.
+    let aim;
+    if (moving) aim = { x: dir.x, z: dir.z };
+    else if (input.aimAtCamera) aim = { x: -Math.sin(input.cameraYaw), z: -Math.cos(input.cameraYaw) };
+    else aim = { x: Math.sin(this.facing), z: Math.cos(this.facing) };
+    this.facing = Math.atan2(aim.x, aim.z);
     this.swing = i;
     this.phase = 'swing';
     this.swingNext = false;
     this.hitDone = false;
+    // Мягкое наведение (как в Kingdoms of Amalur): ближайший враг в этом направлении —
+    // герой разворачивается к нему и подтягивается, чтобы удар достал.
+    this.target = this._pickTarget(aim);
+    this.pull = 0;
+    if (this.target) {
+      const e = this.target;
+      this.facing = Math.atan2(e.x - this.pos.x, e.z - this.pos.z);
+      this.pull = this._pullTo(e);
+    }
     this._enter('attack', null);
     this._play(this._swingCfg().anim, this._swingCfg().speed ?? 1, true);
+  }
+
+  /** Враг для мягкого наведения: в радиусе range и в конусе angleDeg вокруг aim; ближе к центру конуса — лучше. */
+  _pickTarget(aim) {
+    const t = this.cfg.targeting;
+    if (!t) return null;
+    const al = Math.hypot(aim.x, aim.z) || 1;
+    let best = null, bestScore = Infinity;
+    for (const e of this.world?.enemies ?? []) {
+      const dx = e.x - this.pos.x, dz = e.z - this.pos.z, d = Math.hypot(dx, dz);
+      if (d > t.range) continue;
+      const ang = d < 0.01 ? 0 : Math.acos(clamp((dx * aim.x + dz * aim.z) / (d * al), -1, 1));
+      if (ang > (t.angleDeg * Math.PI) / 180) continue;
+      const score = ang / Math.PI + d / t.range; // и направление, и расстояние
+      if (score < bestScore) { best = e; bestScore = score; }
+    }
+    return best;
+  }
+
+  /**
+   * Сколько метров подтянуться к цели до попадания: чтобы к моменту hitAt герой стоял на
+   * расстоянии idealDist от врага. Учитывает, сколько удар и так проедет сам (root motion, step).
+   */
+  _pullTo(e) {
+    const t = this.cfg.targeting, s = this._swingCfg();
+    const d = Math.hypot(e.x - this.pos.x, e.z - this.pos.z);
+    let own = 0;
+    const rm = this.rootMotion[s.anim];
+    if (rm) own += sampleCurve(rm, s.hitAt * this.len(s.anim))[1] * this.cfg.attackScale;
+    if (s.step && s.step[1] <= s.hitAt) own += s.step[2];
+    return clamp(d - t.idealDist - own, 0, t.maxPull);
   }
 
   /** Доля замаха текущего удара (с учётом его скорости speed). */
@@ -341,6 +399,7 @@ export class PlayerLogic {
   }
 
   _enter(state, anim) {
+    if (state !== 'attack') this.target = null;
     this.state = state;
     this.t = 0;
     this.oneShot = null;
