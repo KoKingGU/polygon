@@ -1,0 +1,163 @@
+{
+ "stats": {
+  "01_cave_start": {
+   "shot": "01_cave_start",
+   "fps": 12,
+   "calls": 364,
+   "triangles": 445376,
+   "instancesDrawn": 1820,
+   "geometries": 449,
+   "textures": 19
+  },
+  "02_cave_hall_lightwell": {
+   "shot": "02_cave_hall_lightwell",
+   "fps": 10,
+   "calls": 276,
+   "triangles": 414462,
+   "instancesDrawn": 1903,
+   "geometries": 450,
+   "textures": 19
+  },
+  "03_cave_arch_to_gorge": {
+   "shot": "03_cave_arch_to_gorge",
+   "fps": 10,
+   "calls": 345,
+   "triangles": 460904,
+   "instancesDrawn": 1923,
+   "geometries": 450,
+   "textures": 19
+  },
+  "04_gorge_stairs": {
+   "shot": "04_gorge_stairs",
+   "fps": 10,
+   "calls": 342,
+   "triangles": 466440,
+   "instancesDrawn": 2020,
+   "geometries": 451,
+   "textures": 19
+  },
+  "05_overlook_reveal": {
+   "shot": "05_overlook_reveal",
+   "fps": 10,
+   "calls": 423,
+   "triangles": 531219,
+   "instancesDrawn": 2368,
+   "geometries": 451,
+   "textures": 19
+  },
+  "06_meadows_to_mesa": {
+   "shot": "06_meadows_to_mesa",
+   "fps": 10,
+   "calls": 410,
+   "triangles": 461730,
+   "instancesDrawn": 3475,
+   "geometries": 461,
+   "textures": 19
+  },
+  "07_hamlet_ford": {
+   "shot": "07_hamlet_ford",
+   "fps": 10,
+   "calls": 358,
+   "triangles": 378140,
+   "instancesDrawn": 3832,
+   "geometries": 479,
+   "textures": 19
+  },
+  "08_canyon_waterfall": {
+   "shot": "08_canyon_waterfall",
+   "fps": 10,
+   "calls": 290,
+   "triangles": 277001,
+   "instancesDrawn": 2188,
+   "geometries": 499,
+   "textures": 19
+  },
+  "09_mesa_arena_gate": {
+   "shot": "09_mesa_arena_gate",
+   "fps": 10,
+   "calls": 353,
+   "triangles": 345138,
+   "instancesDrawn": 2810,
+   "geometries": 514,
+   "textures": 19
+  },
+  "10_grove_clearing": {
+   "shot": "10_grove_clearing",
+   "fps": 10,
+   "calls": 357,
+   "triangles": 445779,
+   "instancesDrawn": 4668,
+   "geometries": 523,
+   "textures": 19
+  },
+  "11_falls_close": {
+   "shot": "11_falls_close",
+   "fps": 10,
+   "calls": 274,
+   "triangles": 257135,
+   "instancesDrawn": 1934,
+   "geometries": 525,
+   "textures": 19
+  },
+  "12_arch_starbowl": {
+   "shot": "12_arch_starbowl",
+   "fps": 10,
+   "calls": 358,
+   "triangles": 363590,
+   "instancesDrawn": 2904,
+   "geometries": 525,
+   "textures": 19
+  },
+  "13_gate_pass": {
+   "shot": "13_gate_pass",
+   "fps": 10,
+   "calls": 275,
+   "triangles": 239847,
+   "instancesDrawn": 2199,
+   "geometries": 528,
+   "textures": 19
+  },
+  "14_bridge_canyon": {
+   "shot": "14_bridge_canyon",
+   "fps": 10,
+   "calls": 312,
+   "triangles": 333667,
+   "instancesDrawn": 3763,
+   "geometries": 528,
+   "textures": 19
+  },
+  "15_lake_pier": {
+   "shot": "15_lake_pier",
+   "fps": 10,
+   "calls": 264,
+   "triangles": 286531,
+   "instancesDrawn": 3126,
+   "geometries": 538,
+   "textures": 19
+  },
+  "16_sunken_shrine": {
+   "shot": "16_sunken_shrine",
+   "fps": 10,
+   "calls": 254,
+   "triangles": 252019,
+   "instancesDrawn": 2818,
+   "geometries": 538,
+   "textures": 19
+  },
+  "17_hermit_hollow": {
+   "shot": "17_hermit_hollow",
+   "fps": 10,
+   "calls": 402,
+   "triangles": 399124,
+   "instancesDrawn": 3855,
+   "geometries": 542,
+   "textures": 19
+  }
+ },
+ "console": [
+  "warning: [.WebGL-0x2ee4003bde00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+  "warning: [.WebGL-0x2ee4003bde00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+  "warning: [.WebGL-0x2ee4003bde00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+  "warning: [.WebGL-0x2ee4003bde00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+ ]
+}
