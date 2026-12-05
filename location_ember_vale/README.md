@@ -28,6 +28,10 @@ python render_views.py ../blender/ember_vale_stage2.blend ../renders/stage2   # 
 python build_stage3.py   # скалы (s3_rocks), постройки (s3_architecture), ориентиры (s3_landmarks), пещера (s3_cave)
 python checks_s3.py ../blender/ember_vale_stage3.blend ../reports/stage3_checks.md
 python render_views.py ../blender/ember_vale_stage3.blend ../renders/stage3
+# этап 4 — растительность, детали, материалы поверх сцены этапа 3
+python build_stage4.py   # материалы (s4_materials), растения (s4_vegetation), детали и тайники (s4_props)
+python checks_s4.py ../blender/ember_vale_stage4.blend ../reports/stage4_checks.md
+python render_views.py ../blender/ember_vale_stage4.blend ../renders/stage4
 ```
 
 ### Параметры этапа 3
@@ -41,3 +45,11 @@ python render_views.py ../blender/ember_vale_stage3.blend ../renders/stage3
 
 Blender: X — восток, Y — север, Z — вверх, 1 единица = 1 м. В glTF/Three.js север станет −Z (как «вперёд» в игре).
 Персонаж: рост 1.8 м, радиус 0.35 м, шаг 0.45 м, бег 4.5 м/с (из `src/config.js`).
+
+### Этап 4: как устроены растения и материалы
+- Растения — облака точек `Veg_*` (коллекция `40_Vegetation`) с атрибутами `inst` (номер варианта), `rot`, `scl`
+  и модификатором Geometry Nodes `GN_Scatter_<вид>`, который ставит инстансы из `Kit_Veg_<вид>`. В движке это
+  прямо ложится в `InstancedMesh` (по одному на вариант).
+- Рельеф: атрибуты вершин `Col` (цвет почвы зоны, линейный) и `Mask` (R — тропа, G — скала, B — песок/ил, A — снег);
+  шейдер смешивает слои шумом в мировых координатах — без UV и без растяжения на обрывах.
+- Коллизии стволов — одна сетка `Veg_TreeTrunks_COL`; проходимые детали (брод, причал) помечены свойством `walkable`.

@@ -74,7 +74,7 @@ def main():
     R.append('\n## 2. Тропы свободны (лучи сверху по коридору тропы, высота 0.3–3.0 м)')
     obst = [o for o in rocks + arch + lms + props
             if not o.name.startswith(('Bridge_', 'LM_Observatory_ArenaFloor', 'LM_Observatory_StarInlay'))
-            and '_Float' not in o.name and 'GiantTree' not in o.name]
+            and '_Float' not in o.name and 'GiantTree' not in o.name and not o.get('walkable')]
     pmap = []
     for k, o in enumerate(obst): pmap += [k] * len(o.data.polygons)
     bo = bvh_of(obst)

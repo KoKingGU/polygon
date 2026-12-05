@@ -47,6 +47,9 @@ def shots():
     s['12_arch_starbowl'] = (4, 176, None, -10, 214, 60, 0.0, 24, 18)
     s['13_gate_pass'] = (46.5, 348, None, 48.6, 382, 58, 0.0, 24, 24)
     s['14_bridge_canyon'] = (-66, 34, None, -100, 55, 7, 0.0, 24, 24)
+    s['15_lake_pier'] = (-184.6, -157.0, 7.4, -188, -195, 0.0, 0.0, 24, 20)
+    s['16_sunken_shrine'] = (-185, -177, 0.75, -215, -240, 1.0, 0.0, 24, 30)
+    s['17_hermit_hollow'] = (287.2, 170.3, None, 277, 178, 37.6, 0.0, 24, 22)
     return s
 
 
@@ -103,6 +106,7 @@ def render_shot(sc, out, name, spec):
     cam = camera(sc); cam.data.type = 'PERSP'; cam.data.lens = lens
     d = Vector((tx - px, ty - py, 0)).normalized(); right = Vector((d.y, -d.x, 0))
     cam.location = Vector((px, py, pz)) - d * 4.2 + right * 0.7 + Vector((0, 0, 2.05))
+    cam.location.z = max(cam.location.z, gz(cam.location.x, cam.location.y) + 1.2)   # камера не уходит под рельеф
     look_at(cam, (tx, ty, tz))
     hum = bpy.data.objects['Ref_Human_1p8m']
     hum.location = (px, py, pz); hum.rotation_euler = (0, 0, math.atan2(d.y, d.x) - math.pi / 2)
