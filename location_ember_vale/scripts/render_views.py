@@ -38,7 +38,7 @@ def shots():
     s['04_gorge_stairs'] = (*p, cave_floor(151.5), *t, 30.0, 1.6, 64, 20)
     p = cw(229, 0)
     s['05_overlook_reveal'] = (*p, None, -10, 120, 25, 0.0, 24, 22)
-    s['06_meadows_to_mesa'] = (100, -192, None, -10, 214, 50, 0.0, 24, 24)
+    s['06_meadows_to_mesa'] = (108, -188, None, -10, 214, 50, 0.0, 24, 24)
     s['07_hamlet_ford'] = (-12, -80, None, -50, -25, 6, 0.0, 24, 24)
     s['08_canyon_waterfall'] = (-188, 136, None, -251, 221, 30, 0.0, 24, 24)
     s['09_mesa_arena_gate'] = (-8, 172, None, 30, 300, 55, 0.0, 24, 24)
@@ -101,12 +101,13 @@ def hide(colls, flag):
 
 def render_shot(sc, out, name, spec):
     px, py, pz, tx, ty, tz, expo, samples, lens = spec
+    outdoor = pz is None or pz > gz(px, py) - 1.0     # в пещере рельеф над головой — не поднимаем камеру
     if pz is None: pz = gz(px, py)
     setup(sc, 1280, 720, samples)
     cam = camera(sc); cam.data.type = 'PERSP'; cam.data.lens = lens
     d = Vector((tx - px, ty - py, 0)).normalized(); right = Vector((d.y, -d.x, 0))
     cam.location = Vector((px, py, pz)) - d * 4.2 + right * 0.7 + Vector((0, 0, 2.05))
-    cam.location.z = max(cam.location.z, gz(cam.location.x, cam.location.y) + 1.2)   # камера не уходит под рельеф
+    if outdoor: cam.location.z = max(cam.location.z, gz(cam.location.x, cam.location.y) + 1.2)   # камера не уходит под рельеф
     look_at(cam, (tx, ty, tz))
     hum = bpy.data.objects['Ref_Human_1p8m']
     hum.location = (px, py, pz); hum.rotation_euler = (0, 0, math.atan2(d.y, d.x) - math.pi / 2)
