@@ -272,6 +272,7 @@ async function main() {
     const t = clock.elapsedTime;
     for (const f of floating) f.o.position.y = f.y + Math.sin(t * 0.7 + f.ph) * 0.35;
 
+    renderer.info.reset();
     composer.render();
     frames++; fpsT += dt;
     if (fpsT > 0.5) { fps = frames / fpsT; frames = 0; fpsT = 0; }
@@ -283,7 +284,7 @@ async function main() {
     hud.textContent = `Ember Vale · ${current || 'свободная камера'}\nFPS ${st.fps}   вызовов ${st.calls}   треугольников ${st.triangles.toLocaleString('ru')}\nэкземпляров в кадре ${st.instancesDrawn.toLocaleString('ru')}`;
     requestAnimationFrame(frame);
   }
-  renderer.info.autoReset = true;
+  renderer.info.autoReset = false;   // считаем все проходы кадра: тени, сцена, свечение
   updateInstances(camera.position); updateLights(camera.position); lastUpd.copy(camera.position);
   window.__goto = (s) => { setView(shots[s].camera, shots[s].target, fovOf(shots[s])); current = s; lastUpd.set(1e9, 0, 0); };
   window.__shots = shotNames;

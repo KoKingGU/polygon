@@ -1,5 +1,6 @@
 // Скриншоты просмотрщика экспорта (Three.js) с точек обзора + статистика кадра.
-// Запуск из корня репозитория:  python3 -m http.server 8123 &  node location_ember_vale/scripts/viewer_shots.mjs [точки...]
+// Запуск из корня репозитория:  node location_ember_vale/scripts/viewer_shots.mjs [точки...]
+// Сервер не нужен: файлы репозитория отдаются браузеру напрямую с диска (page.route).
 // Требует playwright (в облачной среде уже установлен). Без GPU рисует программный WebGL — медленно, но честно.
 import { createRequire } from 'module';
 import fs from 'fs';
@@ -8,12 +9,22 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
 const OUT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../renders/stage5_threejs');
-const URL_ = process.env.VIEWER_URL || 'http://localhost:8123/location_ember_vale/viewer/index.html';
+const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+const HOST = 'http://ember.local/';
+const URL_ = process.env.VIEWER_URL || HOST + 'location_ember_vale/viewer/index.html';
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.glb': 'model/gltf-binary',
+  '.bin': 'application/octet-stream', '.jpg': 'image/jpeg', '.png': 'image/png' };
 const want = process.argv.slice(2);
 
 fs.mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+await page.route(HOST + '**', (route) => {
+  const rel = decodeURIComponent(new URL(route.request().url()).pathname).replace(/^\/+/, '');
+  const f = path.resolve(REPO, rel);
+  if (!f.startsWith(REPO) || !fs.existsSync(f)) return route.fulfill({ status: 404, body: 'not found' });
+  route.fulfill({ status: 200, body: fs.readFileSync(f), contentType: MIME[path.extname(f)] || 'application/octet-stream' });
+});
 const errors = [];
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(m.type() + ': ' + m.text()); });
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
