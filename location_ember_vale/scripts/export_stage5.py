@@ -199,6 +199,11 @@ def tris(me):
 
 # ---------------------------------------------------------------- части
 def export_terrain(out):
+    import s5_bake
+    n = s5_bake.fill_texture_holes(os.path.join(ROOT, 'export', 'textures', 'terrain_albedo.png'))
+    if n: print('  terrain albedo: залито пустых пикселей', n)
+    img = bpy.data.images.get('T_Terrain_Albedo')
+    if img: img.reload()
     obs = [o for o in bpy.data.collections['00_Terrain_Tiles'].objects]
     m = export_material(bpy.data.materials['M_Terrain'], 'terrain')
     seen = set()
@@ -331,9 +336,18 @@ def export_heights(out):
     me = bpy.data.objects['Terrain_Main'].data
     co = np.zeros(len(me.vertices) * 3, np.float32); me.vertices.foreach_get('co', co)
     H = co.reshape(501, 501, 3)[:, :, 2].astype(np.float32)        # [строка по Y Blender][столбец по X]
+    # вырезы рельефа (ущелье, входы в пещеру): у узла нет ни одной соседней клетки → NaN («земли нет, смотри меши»)
+    import s5_lod
+    _, _, _, cells = s5_lod.terrain_arrays()
+    has = np.zeros((501, 501), bool)
+    for di in (0, 1):
+        for dj in (0, 1):
+            has[di:di + 500, dj:dj + 500] |= cells
+    H[~has] = np.nan
     H.tofile(os.path.join(out, 'ember_vale_heights.bin'))
     return {'file': 'ember_vale_heights.bin', 'n': 501, 'step': 2.0, 'x0': -500.0, 'y0_blender': -500.0,
-            'layout': 'float32 [row = Blender Y от −500 на север][col = X от −500 на восток]; Three.js z = −Y'}
+            'layout': 'float32 [row = Blender Y от −500 на север][col = X от −500 на восток]; Three.js z = −Y; NaN — вырез (ущелье/вход в пещеру)',
+            'holes': int(np.isnan(H).sum())}
 
 
 def render_sky(out):
@@ -347,10 +361,10 @@ def render_sky(out):
     sc.render.engine = 'CYCLES'; sc.cycles.samples = 16; sc.cycles.use_denoising = True
     sc.render.resolution_x, sc.render.resolution_y = 2048, 1024; sc.render.resolution_percentage = 100
     sc.render.use_compositing = False
-    sc.view_settings.view_transform = 'AgX'
-    try: sc.view_settings.look = 'AgX - Punchy'
-    except Exception: pass
-    sc.render.image_settings.file_format = 'JPEG'; sc.render.image_settings.quality = 90
+    # линейная яркость неба в sRGB-кодировке (Standard, без тонмаппинга): движок сам применит AgX ко всему кадру,
+    # и небо станет и фоном, и источником рассеянного света — как World в Blender
+    sc.view_settings.view_transform = 'Standard'; sc.view_settings.look = 'None'; sc.view_settings.exposure = 0.0
+    sc.render.image_settings.file_format = 'JPEG'; sc.render.image_settings.quality = 92
     sc.render.filepath = os.path.join(out, 'sky_equirect.jpg')
     bpy.ops.render.render(write_still=True)
     print('  → sky_equirect.jpg')
@@ -366,8 +380,9 @@ def level_json(out, files, tiles, kits_table, n_inst, static_obs, n_col, heights
         d = o.data
         lights.append({'name': o.name, 'type': d.type.lower(), 'position': v3(o.matrix_world.translation),
                        'color': hexcol(lin2srgb(d.color)), 'watts': round(d.energy, 1),
-                       'intensity': round(d.energy / (4 * math.pi ** 2) * 0.7, 3),
-                       'distance': round(max(6.0, math.sqrt(d.energy) * 1.6), 1),
+                       # Вт Blender → кандела Three.js: I = P / (4π²) (облучённость E = I / d², как у Cycles)
+                       'intensity': round(d.energy / (4 * math.pi ** 2), 3),
+                       'distance': round(min(90.0, max(6.0, math.sqrt(d.energy / (4 * math.pi ** 2) / 0.004))), 1),
                        'zone': 'cave' if (o.name.startswith(('Light_Cave', 'Light_LightWell', 'Light_StairLamp'))) else 'outdoor'})
     markers = []
     for o in bpy.data.collections['80_Gameplay_Markers'].objects:
@@ -382,10 +397,13 @@ def level_json(out, files, tiles, kits_table, n_inst, static_obs, n_col, heights
     J = {
         'name': 'Ember Vale', 'version': 5, 'units': 'meters', 'up': '+Y', 'north': '-Z',
         'files': files,
-        'sun': {'direction_to_sun': v3(sd), 'color': hexcol(lin2srgb(A.ATMO['sun_color'])), 'intensity': 3.2,
+        'sun': {'direction_to_sun': v3(sd), 'color': hexcol(lin2srgb(A.ATMO['sun_color'])), 'intensity': A.ATMO['sun_strength'],
                 'blender_strength': A.ATMO['sun_strength'], 'elevation_deg': A.ATMO['sun_elevation_deg'],
                 'azimuth_deg': A.ATMO['sun_azimuth_deg'], 'shadow': {'area': 160, 'map': 2048}},
-        'ambient': {'sky': A.ATMO['sky_mid'], 'ground': '#7d8a5a', 'intensity': 1.1},
+        'ambient': {'environment_intensity': 1.0, 'cave_factor': 0.07,
+                    'bounce': {'sky': '#a9c8e8', 'ground': '#b8996a', 'intensity': 0.9,
+                               'note': 'HemisphereLight вместо отражённого света (в Cycles — 2 отскока): тени не проваливаются в черноту'},
+                    'note': 'окружение = sky_equirect (линейная яркость неба, как World в Blender); под землёй гасится до cave_factor'},
         'sky': {'equirect': 'sky_equirect.jpg', 'zenith': A.ATMO['sky_zenith'], 'horizon': A.ATMO['sky_horizon']},
         'fog': {'color': A.ATMO['fog_color'], 'distance': A.ATMO['fog_distance'], 'height0': A.ATMO['fog_height0'],
                 'height_falloff': A.ATMO['fog_height_falloff'], 'max': A.ATMO['fog_max'],

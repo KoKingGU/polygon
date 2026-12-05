@@ -53,8 +53,23 @@ def terrain_texture(out_dir):
     path = os.path.join(out_dir, 'terrain_albedo.png')
     img.filepath_raw = path; img.file_format = 'PNG'; img.save()
     nt.nodes.remove(tn)
+    print('  залито пустых пикселей:', fill_texture_holes(path))
     print('terrain albedo baked →', path)
     return path
+
+
+def fill_texture_holes(path):
+    """Пиксели без запекания (вырезы рельефа — ущелье, входы в пещеру) остаются чёрными; при фильтрации
+    в движке они «текут» на соседние видимые грани. Заливаем их цветом ближайшего запечённого пикселя."""
+    from PIL import Image
+    from scipy import ndimage
+    im = np.asarray(Image.open(path).convert('RGB')).copy()
+    empty = im.max(axis=2) < 4
+    if not empty.any(): return 0
+    _, (iy, ix) = ndimage.distance_transform_edt(empty, return_indices=True)
+    im[empty] = im[iy[empty], ix[empty]]
+    Image.fromarray(im).save(path)
+    return int(empty.sum())
 
 
 def vertex_colors():

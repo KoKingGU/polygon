@@ -101,7 +101,7 @@ def hide(colls, flag):
 
 def render_shot(sc, out, name, spec):
     px, py, pz, tx, ty, tz, expo, samples, lens = spec
-    outdoor = pz is None or pz > gz(px, py) - 1.0     # в пещере рельеф над головой — не поднимаем камеру
+    outdoor = pz is None or pz > gz(px, py) - 6.0     # в пещере рельеф над головой — не поднимаем камеру
     if pz is None: pz = gz(px, py)
     setup(sc, 1280, 720, samples)
     cam = camera(sc); cam.data.type = 'PERSP'; cam.data.lens = lens
@@ -119,7 +119,7 @@ def render_shot(sc, out, name, spec):
 def shot_camera(spec):
     """Положение камеры и цель кадра (как в render_shot), в координатах Blender."""
     px, py, pz, tx, ty, tz, expo, samples, lens = spec
-    outdoor = pz is None or pz > gz(px, py) - 1.0
+    outdoor = pz is None or pz > gz(px, py) - 6.0
     if pz is None: pz = gz(px, py)
     d = Vector((tx - px, ty - py, 0)).normalized(); right = Vector((d.y, -d.x, 0))
     loc = Vector((px, py, pz)) - d * 4.2 + right * 0.7 + Vector((0, 0, 2.05))

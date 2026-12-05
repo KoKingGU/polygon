@@ -57,7 +57,7 @@ async function main() {
   renderer.setSize(W, H);
   renderer.toneMapping = THREE.AgXToneMapping;
   renderer.toneMappingExposure = level.tone_mapping.exposure;
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = !Q.get('noshadow'); renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   document.body.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -71,7 +71,9 @@ async function main() {
   scene.background = sky;
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromEquirectangular(sky).texture;
-  scene.environmentIntensity = 0.55;
+  const ENV = level.ambient.environment_intensity;
+  scene.environmentIntensity = ENV;
+  scene.backgroundIntensity = 1.0;
 
   // солнце + небесная подсветка
   const sunDir = new THREE.Vector3(...level.sun.direction_to_sun).normalize();
@@ -82,7 +84,22 @@ async function main() {
   Object.assign(sun.shadow.camera, { left: -sh.area / 2, right: sh.area / 2, top: sh.area / 2, bottom: -sh.area / 2, near: 1, far: 1200 });
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.06;
   scene.add(sun, sun.target);
-  scene.add(new THREE.HemisphereLight(level.ambient.sky, level.ambient.ground, level.ambient.intensity * 0.6));
+
+  // высоты рельефа: под землёй (в пещере) гасим небо и солнце
+  const HB = level.terrain.heights;
+  const heights = new Float32Array(await (await fetch(DIR + HB.file)).arrayBuffer());
+  function groundAt(x, z) {                       // Three.js x, z → высота; Blender y = −z
+    const gx = (x - HB.x0) / HB.step, gy = (-z - HB.y0_blender) / HB.step;
+    const j = THREE.MathUtils.clamp(Math.floor(gx), 0, HB.n - 2), i = THREE.MathUtils.clamp(Math.floor(gy), 0, HB.n - 2);
+    const fx = THREE.MathUtils.clamp(gx - j, 0, 1), fy = THREE.MathUtils.clamp(gy - i, 0, 1);
+    const h = (r, c) => heights[r * HB.n + c];
+    const v = (h(i, j) * (1 - fx) + h(i, j + 1) * fx) * (1 - fy) + (h(i + 1, j) * (1 - fx) + h(i + 1, j + 1) * fx) * fy;
+    return Number.isNaN(v) ? -Infinity : v;          // вырез рельефа: «над головой» неба ничего не закрывает
+  }
+  let outdoor = 1;
+  const BO = level.ambient.bounce;
+  const bounce = new THREE.HemisphereLight(BO.sky, BO.ground, BO.intensity);
+  scene.add(bounce);
 
   // ---------------------------------------------------------------- рельеф
   status('рельеф…');
@@ -197,14 +214,14 @@ async function main() {
       if (!it) { pl.intensity = 0; return; }
       const l = it[0];
       pl.position.set(...l.position); pl.color.set(l.color);
-      pl.intensity = l.intensity * 40 * LSCALE; pl.distance = l.distance * 1.5;
+      pl.intensity = l.intensity * LSCALE; pl.distance = l.distance;
     });
   }
 
   // ---------------------------------------------------------------- свечение
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), 0.32, 0.45, 0.92));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), 0.28, 0.4, 1.6));
   composer.addPass(new OutputPass());
 
   // ---------------------------------------------------------------- камера
@@ -269,6 +286,12 @@ async function main() {
     // тени — квадрат вокруг точки ~40 м впереди камеры
     focus.copy(camera.position).addScaledVector(fwd.setY(0).normalize(), 40);
     sun.target.position.copy(focus); sun.position.copy(focus).addScaledVector(sunDir, 500);
+    // в пещере: камера на несколько метров ниже поверхности рельефа → небо и солнце гаснут
+    const under = groundAt(camera.position.x, camera.position.z) - camera.position.y;
+    const target = THREE.MathUtils.clamp(1 - (under - 3) / 5, 0, 1);
+    outdoor = outdoor < 0 ? target : outdoor + (target - outdoor) * Math.min(1, dt * 3);
+    const k = level.ambient.cave_factor + (1 - level.ambient.cave_factor) * outdoor;
+    scene.environmentIntensity = ENV * k; sun.intensity = level.sun.intensity * outdoor; bounce.intensity = BO.intensity * k;
     const t = clock.elapsedTime;
     for (const f of floating) f.o.position.y = f.y + Math.sin(t * 0.7 + f.ph) * 0.35;
 
@@ -286,8 +309,16 @@ async function main() {
   }
   renderer.info.autoReset = false;   // считаем все проходы кадра: тени, сцена, свечение
   updateInstances(camera.position); updateLights(camera.position); lastUpd.copy(camera.position);
-  window.__goto = (s) => { setView(shots[s].camera, shots[s].target, fovOf(shots[s])); current = s; lastUpd.set(1e9, 0, 0); };
+  window.__goto = (s) => { setView(shots[s].camera, shots[s].target, fovOf(shots[s])); current = s; lastUpd.set(1e9, 0, 0); outdoor = -1; };
   window.__shots = shotNames;
+  // отладка: что под точкой экрана (nx, ny в −1…1)
+  window.__pick = (nx, ny) => {
+    const rc = new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2(nx, ny), camera);
+    return rc.intersectObjects(scene.children, true).slice(0, 4).map((h) => {
+      let o = h.object, n = o.name; while (!n && o.parent) { o = o.parent; n = o.name; }
+      return `${n || h.object.type} ${h.distance.toFixed(1)}m ${h.object.material && h.object.material.name}`;
+    });
+  };
   window.__ready = true;
   frame();
 }
