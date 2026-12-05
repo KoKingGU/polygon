@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Запекание текстур тяжёлого меча</title>
+<p>Рисует текстуры тяжёлого меча и кладёт их в window.out (имя → dataURL). Сохраняет tools/greatsword/bake.py.</p>
+<script type="module">
+import * as T from '../ruins/proctex.js';
+
+const out = {};
+const save = (name, cv, type = 'image/jpeg', q = 0.92) => { out[name] = cv.toDataURL(type, q); };
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const mix = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+
+/**
+ * Следы молота (бесшовно): ячейки со случайными центрами. d1 — расстояние до ближайшего центра,
+ * d2 — до второго (их разность мала на гранях между вмятинами). Всё в долях ячейки.
+ */
+function hammer(seed, cells) {
+  const r = T.rng(seed), P = [];
+  for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) P.push([i + 0.15 + r() * 0.7, j + 0.15 + r() * 0.7, 0.6 + r() * 0.5]);
+  return (u, v) => {
+    const x = u * cells, y = v * cells, ci = Math.floor(x), cj = Math.floor(y);
+    let d1 = 9, d2 = 9, k1 = 1;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      const i = ci + di, j = cj + dj, ii = ((i % cells) + cells) % cells, jj = ((j % cells) + cells) % cells;
+      const p = P[jj * cells + ii], px = p[0] + (i - ii), py = p[1] + (j - jj);
+      const d = Math.hypot(x - px, y - py);
+      if (d < d1) { d2 = d1; d1 = d; k1 = p[2]; } else if (d < d2) d2 = d;
+    }
+    return { d1, d2, depth: k1 };
+  };
+}
+
+// ---------- кованая латунь: мягкие вмятины от молота, пятна потемнения, продольные потёки ----------
+{
+  const S = 1024, N = T.makeNoise(3101), big = hammer(3102, 11), small = hammer(3103, 27);
+  const C = new Uint8ClampedArray(S * S * 4), R = new Uint8ClampedArray(S * S * 4), Hh = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S, i = (y * S + x) * 4, j = y * S + x;
+    const a = big(u, v), b = small(u, v);
+    // вмятина — чаша: в центре глубже, к граням поднимается; грань между вмятинами — гребень
+    const cupA = -(1 - Math.min(1, (a.d1 / 0.75) ** 2)) * a.depth;
+    const cupB = -(1 - Math.min(1, (b.d1 / 0.75) ** 2)) * b.depth;
+    const ridgeA = 1 - smooth(0.0, 0.12, a.d2 - a.d1);
+    const h = cupA * 0.7 + cupB * 0.3;
+    const streak = N.fbm(u, v * 0.15, 6, 4);                            // продольные потёки (вдоль клинка)
+    const mott = N.fbm(u, v, 3, 5);                                      // крупные пятна потемнения
+    Hh[j] = h + N.fbm(u, v, 40, 3) * 0.04;
+    const high = clamp01(0.55 + h * 0.45 + N.fbm(u, v, 12, 3) * 0.25);  // края вмятин чуть светлее
+    const low = clamp01(-h - 0.55) * 1.4;                                // самая глубина — немного копоти
+    const grime = clamp01(low * 0.22 + smooth(-0.05, 0.45, mott) * 0.45 + smooth(0.15, 0.6, streak) * 0.2);
+    // цвет: старое золото → светлая латунь → тёмная бронза в грязи
+    let rC = mix(170, 206, high), gC = mix(152, 186, high), bC = mix(110, 138, high);
+    rC = mix(rC, 92, grime); gC = mix(gC, 80, grime); bC = mix(bC, 56, grime);
+    const n = N.fbm(u, v, 24, 3) * 10;
+    C[i] = rC + n; C[i + 1] = gC + n; C[i + 2] = bC + n * 0.7; C[i + 3] = 255;
+    const rough = clamp01(0.32 - high * 0.08 + grime * 0.3 + N.fbm(u, v, 30, 3) * 0.05);
+    R[i] = R[i + 1] = R[i + 2] = rough * 255; R[i + 3] = 255;
+  }
+  const color = T.putColor(C, S, S), rough = T.putColor(R, S, S);
+  // мелкие царапины
+  for (const [cv, col, al] of [[color, '#f2dfae', 0.2], [rough, '#5a5a5a', 0.3]]) {
+    const g = cv.getContext('2d'), rr = T.rng(3104);
+    g.lineCap = 'round';
+    for (let k = 0; k < 260; k++) {
+      const x = rr() * S, y = rr() * S, l = 6 + rr() * 40, ang = rr() * Math.PI;
+      g.globalAlpha = al * (0.3 + rr() * 0.7); g.strokeStyle = col; g.lineWidth = 0.5 + rr() * 0.8;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(ang) * l, y + Math.sin(ang) * l); g.stroke();
+    }
+    g.globalAlpha = 1;
+  }
+  save('brass_color.jpg', color); save('brass_rough.jpg', rough);
+  save('brass_normal.jpg', T.normalFromHeight(Hh, S, S, 4.5, true), 'image/jpeg', 0.95);
+}
+
+// ---------- чернёная сталь: почти чёрная, тонкие продольные полосы и потёртости, лёгкая ковка ----------
+{
+  const S = 1024, N = T.makeNoise(3201), big = hammer(3202, 7);
+  const C = new Uint8ClampedArray(S * S * 4), R = new Uint8ClampedArray(S * S * 4), Hh = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S, i = (y * S + x) * 4, j = y * S + x;
+    const a = big(u, v);
+    const cup = -(1 - Math.min(1, (a.d1 / 0.8) ** 2)) * a.depth;
+    const lines = N.n2(u * 380, v * 6, 380) * 0.5 + N.n2(u * 900, v * 14, 900) * 0.3;   // продольная шлифовка (вдоль v)
+    const cloud = N.fbm(u, v, 4, 5);
+    const wear = smooth(0.25, 0.7, N.fbm(u, v, 9, 4) + cup * -0.2);                      // местами затёрто до стали
+    let c = 40 + lines * 8 + cloud * 9 + wear * 24;
+    C[i] = c * 1.03; C[i + 1] = c; C[i + 2] = c * 0.96; C[i + 3] = 255;
+    const rough = clamp01(0.52 + cloud * 0.08 - wear * 0.14 + lines * 0.03);
+    R[i] = R[i + 1] = R[i + 2] = rough * 255; R[i + 3] = 255;
+    Hh[j] = cup * 0.35 + lines * 0.05;
+  }
+  const color = T.putColor(C, S, S), rough = T.putColor(R, S, S);
+  for (const [cv, col, al] of [[color, '#8d8a84', 0.25], [rough, '#3c3c3c', 0.35]]) {
+    const g = cv.getContext('2d'), rr = T.rng(3203);
+    g.lineCap = 'round';
+    for (let k = 0; k < 320; k++) {
+      const x = rr() * S, y = rr() * S, l = 8 + rr() * 60, ang = Math.PI / 2 + (rr() - 0.5) * 0.6;
+      g.globalAlpha = al * (0.3 + rr() * 0.7); g.strokeStyle = col; g.lineWidth = 0.4 + rr() * 0.7;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(ang) * l, y + Math.sin(ang) * l); g.stroke();
+    }
+    g.globalAlpha = 1;
+  }
+  save('dark_color.jpg', color); save('dark_rough.jpg', rough);
+  save('dark_normal.jpg', T.normalFromHeight(Hh, S, S, 5, true), 'image/jpeg', 0.95);
+}
+
+window.out = out;
+</script>

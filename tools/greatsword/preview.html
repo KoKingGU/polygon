@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Тяжёлый меч — просмотр</title>
+<script type="importmap">
+{ "imports": { "three": "../../vendor/three/three.module.min.js", "three/addons/": "../../vendor/three/addons/" } }
+</script>
+<style>html,body{margin:0;background:#141414}canvas{display:block}</style>
+<script type="module">
+// Просмотр тяжёлого меча на тёмном фоне: window.show(view) — 'front' | 'angle' | 'edge' | 'guard' | 'pommel'.
+import * as THREE from 'three';
+import { buildGreatsword } from '../../src/engine/greatsword.js';
+
+const W = 560, H = 900;
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(W, H); renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#151515');
+const key = new THREE.DirectionalLight('#fff4e4', 2.6); key.position.set(2, 3, 4); scene.add(key);
+const rim = new THREE.DirectionalLight('#dfe8ff', 1.4); rim.position.set(-3, 1, -2); scene.add(rim);
+scene.add(new THREE.HemisphereLight('#c9d4e4', '#2a2420', 0.5));
+const { group } = await buildGreatsword(renderer, (u) => '../../' + u);
+scene.add(group);
+const cam = new THREE.PerspectiveCamera(30, W / H, 0.01, 20);
+window.show = (view) => {
+  const V = {
+    front: [[0, 0.33, 2.55], [0, 0.33, 0]],
+    angle: [[1.1, 0.5, 2.3], [0, 0.33, 0]],
+    edge: [[2.55, 0.33, 0.02], [0, 0.33, 0]],
+    guard: [[0.05, 0.13, 0.34], [0, 0.09, 0]],
+    pommel: [[0.16, -0.1, 0.34], [0, -0.17, 0]],
+  }[view];
+  cam.position.set(...V[0]); cam.lookAt(...V[1]);
+  renderer.render(scene, cam);
+  return true;
+};
+window.ready = true;
+</script>
