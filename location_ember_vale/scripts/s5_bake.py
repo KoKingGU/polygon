@@ -85,6 +85,8 @@ def vertex_colors():
         me = ob.data
         a = me.color_attributes.get('BakedCol') or me.color_attributes.new('BakedCol', 'BYTE_COLOR', 'CORNER')
         me.color_attributes.active_color = a
+    for c in bpy.data.collections:                    # и все родительские коллекции — иначе «not enabled for rendering»
+        if c.hide_render: c.hide_render = False; restore_r.append(c)
     bpy.context.view_layer.update()
     sc.render.bake.target = 'VERTEX_COLORS'
     done = 0
@@ -102,7 +104,11 @@ def vertex_colors():
     return done
 
 
-def build(out_dir):
-    path = terrain_texture(os.path.join(out_dir, 'textures'))
+def build(out_dir, rebake_terrain=False):
+    path = os.path.join(out_dir, 'textures', 'terrain_albedo.png')
+    if rebake_terrain or not os.path.exists(path):
+        path = terrain_texture(os.path.join(out_dir, 'textures'))
+    else:
+        print('terrain albedo: уже запечена →', path, '(--rebake-terrain чтобы пересчитать)')
     n = vertex_colors()
     return path, n

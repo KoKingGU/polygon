@@ -17,7 +17,7 @@ def main():
     t = time.time(); s5_atmosphere.build(); print('  atmosphere', round(time.time() - t), 's')
     t = time.time(); s5_lod.build(); print('  lod', round(time.time() - t), 's')
     if '--no-bake' not in sys.argv:
-        t = time.time(); s5_bake.build(EXPORT); print('  bake', round(time.time() - t), 's')
+        t = time.time(); s5_bake.build(EXPORT, '--rebake-terrain' in sys.argv); print('  bake', round(time.time() - t), 's')
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=DST, compress=True)
     print('saved', DST)
