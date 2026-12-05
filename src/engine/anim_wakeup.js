@@ -79,7 +79,7 @@ function alignXZ(model, P, bone, x, z) {
  * в промежуточных позах скорость не нулевая; останавливается только в начале и в конце).
  * lag: { кость: секунды } — кость отстаёт от тела (руки и голова догоняют — движение живее).
  */
-function buildClip(name, keys, lag = {}) {
+function buildClip(name, keys, lag = {}, post = null) {
   const fps = 30, T = keys[keys.length - 1].t, n = Math.round(T * fps) + 1;
   const bones = Object.keys(keys[0].pose), tracks = [];
   const times = Array.from({ length: n }, (_, i) => i / fps);
@@ -88,6 +88,8 @@ function buildClip(name, keys, lag = {}) {
     const u2 = u * u, u3 = u2 * u;
     return (2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * dt * m0 + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * dt * m1;
   };
+  // 1) сплайн по каждой кости → позы во всех кадрах
+  const frames = times.map(() => ({}));
   for (const bone of bones) {
     // значения в ключах (кватернионы — в одной «половине», чтобы не крутились длинным путём)
     const Q = [], Pp = [];
@@ -96,23 +98,128 @@ function buildClip(name, keys, lag = {}) {
       if (k && Q[k - 1].dot(q) < 0) q.set(-q.x, -q.y, -q.z, -q.w);
       Q.push(q); Pp.push(keys[k].pose[bone].p.clone());
     }
-    const comp = (k) => [Q[k].x, Q[k].y, Q[k].z, Q[k].w, Pp[k].x, Pp[k].y, Pp[k].z];
-    const V = Array.from({ length: K }, (_, k) => comp(k));
+    const V = Q.map((q, k) => [q.x, q.y, q.z, q.w, Pp[k].x, Pp[k].y, Pp[k].z]);
     const M = V.map((_, k) => (k === 0 || k === K - 1) ? V[k].map(() => 0)
       : V[k].map((_, c) => (V[k + 1][c] - V[k - 1][c]) / (kt[k + 1] - kt[k - 1])));
-    const qv = [], pv = [], L = lag[bone] ?? 0;
-    for (const t0 of times) {
+    const L = lag[bone] ?? 0;
+    times.forEach((t0, f) => {
       const t = Math.min(T, Math.max(0, t0 - L));
       let k = 0; while (k < K - 2 && t > kt[k + 1]) k++;
       const dt = kt[k + 1] - kt[k], u = Math.min(1, Math.max(0, (t - kt[k]) / dt));
       const v = V[k].map((_, c) => hermite(V[k][c], M[k][c], V[k + 1][c], M[k + 1][c], u, dt));
-      const q = new THREE.Quaternion(v[0], v[1], v[2], v[3]).normalize();
-      qv.push(q.x, q.y, q.z, q.w); pv.push(v[4], v[5], v[6]);
-    }
+      frames[f][bone] = { q: new THREE.Quaternion(v[0], v[1], v[2], v[3]).normalize(), p: new THREE.Vector3(v[4], v[5], v[6]) };
+    });
+  }
+  // 2) правки по кадрам (земля, руки на полу)
+  if (post) times.forEach((t, f) => post(frames[f], t, f));
+  // 3) дорожки анимации
+  for (const bone of bones) {
+    const qv = [], pv = [];
+    for (const P of frames) { const { q, p } = P[bone]; qv.push(q.x, q.y, q.z, q.w); pv.push(p.x, p.y, p.z); }
     tracks.push(new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, times, qv));
     if (bone === 'pelvis' || bone === 'root') tracks.push(new THREE.VectorKeyframeTrack(`${bone}.position`, times, pv));
   }
   return new THREE.AnimationClip(name, T, tracks);
+}
+
+/**
+ * Нижняя точка тела (по вершинам модели, кроме кистей) — на уровень пола: тело не уходит в пол и не висит.
+ */
+function makeGrounder(model) {
+  const meshes = [];
+  model.traverse((o) => { if (o.isSkinnedMesh) meshes.push(o); });
+  const hand = /hand|thumb|index|middle|ring|pinky/;
+  const lists = meshes.map((m) => {
+    const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight, keep = [];
+    for (let i = 0; i < si.count; i += 2) {
+      let best = 0, bw = -1;
+      for (let c = 0; c < 4; c++) { const w = sw.getComponent(i, c); if (w > bw) { bw = w; best = si.getComponent(i, c); } }
+      if (!hand.test(m.skeleton.bones[best].name)) keep.push(i);
+    }
+    return keep;
+  });
+  const v = new THREE.Vector3();
+  return (P) => {
+    applyPose(model, P);
+    let minY = Infinity;
+    meshes.forEach((m, k) => { for (const i of lists[k]) { m.getVertexPosition(i, v); v.applyMatrix4(m.matrixWorld); if (v.y < minY) minY = v.y; } });
+    return minY;
+  };
+}
+
+/**
+ * Рука на точке target (мировые координаты кисти): плечо и локоть считаются по длинам костей,
+ * локоть смотрит в сторону pole. w — сила (0 — как в анимации, 1 — точно в точке).
+ */
+function armIK(model, P, s, target, pole, w) {
+  if (w <= 0) return;
+  const before = { u: P[`upperarm_${s}`].q.clone(), l: P[`lowerarm_${s}`].q.clone() };
+  const S = worldAt(model, P, `upperarm_${s}`), E0 = worldAt(model, P, `lowerarm_${s}`), H0 = worldAt(model, P, `hand_${s}`);
+  const a = E0.distanceTo(S), b = H0.distanceTo(E0);
+  const to = target.clone().sub(S), d = Math.min(Math.max(to.length(), Math.abs(a - b) + 1e-3), a + b - 1e-3);
+  const u = to.normalize();
+  const pl = new THREE.Vector3(...pole).normalize(); const wv = pl.sub(u.clone().multiplyScalar(pl.dot(u))).normalize();
+  const x = (a * a - b * b + d * d) / (2 * d), h = Math.sqrt(Math.max(a * a - x * x, 0));
+  const E = S.clone().addScaledVector(u, x).addScaledVector(wv, h);
+  aim(model, P, `upperarm_${s}`, `lowerarm_${s}`, E.clone().sub(S).toArray());
+  const E1 = worldAt(model, P, `lowerarm_${s}`);
+  aim(model, P, `lowerarm_${s}`, `hand_${s}`, target.clone().sub(E1).toArray());
+  P[`upperarm_${s}`].q.copy(before.u.slerp(P[`upperarm_${s}`].q, w));
+  P[`lowerarm_${s}`].q.copy(before.l.slerp(P[`lowerarm_${s}`].q, w));
+}
+
+/** Ладонь вниз, пальцы — по направлению fingers (мировые оси). w — сила. */
+function palmDown(model, P, s, fingers, w) {
+  if (w <= 0) return;
+  applyPose(model, P);
+  const hb = model.getObjectByName(`hand_${s}`);
+  const at = (n) => model.getObjectByName(n).getWorldPosition(new THREE.Vector3());
+  const H = at(`hand_${s}`), m1 = at(`middle_01_${s}`), m3 = at(`middle_03_${s}`);
+  const f0 = m1.clone().sub(H).normalize();
+  const c = m3.clone().sub(m1); const n0 = c.sub(f0.clone().multiplyScalar(c.dot(f0))).normalize();   // куда сгибаются пальцы — ладонь
+  const f1 = new THREE.Vector3(...fingers).setY(0).normalize(), n1 = new THREE.Vector3(0, -1, 0);
+  const B0 = new THREE.Matrix4().makeBasis(f0, n0, f0.clone().cross(n0));
+  const B1 = new THREE.Matrix4().makeBasis(f1, n1, f1.clone().cross(n1));
+  const R = new THREE.Quaternion().setFromRotationMatrix(B1.multiply(B0.transpose()));
+  const hw = hb.getWorldQuaternion(new THREE.Quaternion()), pw = hb.parent.getWorldQuaternion(new THREE.Quaternion());
+  const local = pw.invert().multiply(R.multiply(hw));
+  P[`hand_${s}`].q.slerp(local, w);
+}
+
+/**
+ * Правки кадра: 1) нижняя точка тела — на полу; 2) ладони лежат на полу в точках plant с ~2.3 с до толчка
+ *    (отпускает, когда рука выпрямилась — тело ушло вперёд), локти назад-в стороны.
+ */
+function postProcess(model, phases) {
+  const lowest = makeGrounder(model);
+  let prevLift = null, tPrev = null;
+  const wPrev = {};
+  const ramp = (t, a, b) => Math.min(1, Math.max(0, (t - a) / (b - a)));
+  return (P, t) => {
+    // земля: сглаживаем, чтобы не дрожало
+    const lift = 0.004 - lowest(P);
+    const L = prevLift === null ? lift : prevLift + (lift - prevLift) * 0.6;
+    prevLift = L;
+    moveWorld(model, P, 'pelvis', 0, L, 0);
+    // руки на полу (по фазам опоры)
+    for (const ph of phases) {
+      for (const s of ['l', 'r']) {
+        const pl = ph.plant[s];
+        let w = ramp(t, ...ph.from) * (1 - ramp(t, ...ph.to));
+        if (w <= 0 && !wPrev[ph.from[0] + s]) continue;
+        const S = worldAt(model, P, `upperarm_${s}`);
+        const arm = S.distanceTo(worldAt(model, P, `lowerarm_${s}`)) + worldAt(model, P, `lowerarm_${s}`).distanceTo(worldAt(model, P, `hand_${s}`));
+        w *= 1 - ramp(S.distanceTo(pl.p) / arm, 0.98, 1.12);      // рука выпрямилась — ладонь отрывается
+        // отрыв плавный (~0.25 с): прямая рука ещё тянется к опоре, кисть уходит с пола вслед за телом
+        const key = ph.from[0] + s;
+        if (wPrev[key] !== undefined && tPrev !== null) w = Math.max(w, wPrev[key] - (t - tPrev) / 0.25);
+        wPrev[key] = w;
+        armIK(model, P, s, pl.p, ph.pole(pl.side), w);
+        palmDown(model, P, s, ph.fingers(pl.side), w);
+      }
+    }
+    tPrev = t;
+  };
 }
 
 /** Смесь двух поз (k: 0 — A, 1 — B). */
@@ -131,7 +238,7 @@ export function makeWakeUpClip(clips, model) {
 
   // «сел»: корпус поднят (вокруг мировой X), ноги на земле, колени согнуты, руки упёрты в землю позади
   const sit = clonePose(lying);
-  turnWorld(model, sit, 'pelvis', 'x', 62);
+  turnWorld(model, sit, 'pelvis', 'x', 50);   // откинут назад, опирается на ладони позади
   turnWorld(model, sit, 'spine_01', 'x', 10);
   turnWorld(model, sit, 'spine_02', 'x', 8);
   for (const s of ['l', 'r']) {
@@ -145,6 +252,18 @@ export function makeWakeUpClip(clips, model) {
     aim(model, sit, `lowerarm_${s}`, `hand_${s}`, [0.12 * side, -0.95, -0.25]);
   }
   turnWorld(model, sit, 'Head', 'x', 14);   // смотрит вперёд-вниз
+  // корпус откидывается назад, пока ладони не достают до пола позади (плечо ≈ 83% длины руки над полом)
+  const lowestOf = makeGrounder(model);
+  {
+    const armLen = worldAt(model, sit, 'upperarm_l').distanceTo(worldAt(model, sit, 'lowerarm_l'))
+      + worldAt(model, sit, 'lowerarm_l').distanceTo(worldAt(model, sit, 'hand_l'));
+    for (let i = 0; i < 20; i++) {
+      const lift = 0.004 - lowestOf(sit);
+      const h = Math.max(worldAt(model, sit, 'upperarm_l').y, worldAt(model, sit, 'upperarm_r').y) + lift - 0.035;
+      if (h < 0.83 * armLen) break;
+      turnWorld(model, sit, 'spine_01', 'x', -3); turnWorld(model, sit, 'Head', 'x', 1.5);
+    }
+  }
 
   // «на колено»: присед, правая рука на колене, левая — опора о землю
   const kneel = clonePose(crouch);
@@ -169,15 +288,37 @@ export function makeWakeUpClip(clips, model) {
   const L1 = inhale(lying, 0.7);
   const L2 = clonePose(lying); turnWorld(model, L2, 'Head', 'z', 28);                       // голова поворачивается набок
   const L3 = inhale(L2, 1.1); turnWorld(model, L3, 'Head', 'z', 8);
-  for (const s of ['r']) { turnWorld(model, L3, `upperarm_${s}`, 'y', 14); turnWorld(model, L3, `lowerarm_${s}`, 'x', -20); }   // рука шевельнулась
+  // руки опускаются вдоль тела — к точкам у таза, где лягут ладонями на пол (дальше их держит IK)
+  const plant = {};
+  const pel = worldAt(model, lying, 'pelvis');
+  for (const s of ['l', 'r']) {
+    const side = Math.sign(worldAt(model, lying, `upperarm_${s}`).x - pel.x) || (s === 'l' ? 1 : -1);
+    // точка опоры — у бедра; выбрана по позе «сел»: чуть снаружи и впереди плеча, рука почти прямая (≈92% длины)
+    const lift = 0.004 - lowestOf(sit);
+    const S = worldAt(model, sit, `upperarm_${s}`).add(new THREE.Vector3(0, lift, 0));
+    const E = worldAt(model, sit, `lowerarm_${s}`), H = worldAt(model, sit, `hand_${s}`);
+    const arm = E.distanceTo(worldAt(model, sit, `upperarm_${s}`)) + H.distanceTo(E);
+    const h = S.y - 0.035, dx = 0.16, r = 0.92 * arm;
+    const dz = Math.sqrt(Math.max(r * r - h * h - dx * dx, 0.0025));
+    plant[s] = { p: new THREE.Vector3(S.x + side * dx, 0.035, S.z + dz), side };
+    for (const P of [L3]) {
+      const S = worldAt(model, P, `upperarm_${s}`);
+      aim(model, P, `upperarm_${s}`, `lowerarm_${s}`, plant[s].p.clone().sub(S).add(new THREE.Vector3(side * 0.12, 0.25, 0)).toArray());
+    }
+  }
   // подготовка: подбородок к груди, колени чуть подтянуты, локти упираются
-  const prep = clonePose(lying);
+  const prep = clonePose(L3);
+  turnWorld(model, prep, 'Head', 'z', -36);
   turnWorld(model, prep, 'Head', 'x', 18); turnWorld(model, prep, 'spine_03', 'x', 6);
   for (const s of ['l', 'r']) { turnWorld(model, prep, `thigh_${s}`, 'x', -22); turnWorld(model, prep, `calf_${s}`, 'x', 38); }
 
+  // давит на ладони: корпус вперёд, таз приподнимается (ладони держит IK)
+  const press = clonePose(sit);
+  turnWorld(model, press, 'spine_01', 'x', 12); turnWorld(model, press, 'Head', 'x', 8);
+  moveWorld(model, press, 'pelvis', 0, 0.05, 0.06);
   // ---- вес: наклон вперёд над стопами и толчок руками ----
   const push = blendPose(sit, kneel, 0.45);
-  turnWorld(model, push, 'pelvis', 'x', 16); turnWorld(model, push, 'spine_02', 'x', 10);
+  turnWorld(model, push, 'pelvis', 'x', 26); turnWorld(model, push, 'spine_02', 'x', 14); turnWorld(model, push, 'spine_03', 'x', 6);
   moveWorld(model, push, 'pelvis', 0, -0.04, 0);
   for (const s of ['l', 'r']) {
     const side = worldAt(model, push, `upperarm_${s}`).x > worldAt(model, push, 'pelvis').x ? 1 : -1;
@@ -199,12 +340,16 @@ export function makeWakeUpClip(clips, model) {
     { t: 1.8, pose: L2 },        // выдох, голова набок
     { t: 2.6, pose: L3 },        // вдох, рука шевельнулась
     { t: 3.3, pose: prep },      // подбородок к груди, колени подтянуты
-    { t: 4.15, pose: sit },      // сел, упёрся руками
-    { t: 4.75, pose: push },     // наклон и толчок
-    { t: 5.3, pose: kneel },     // на колене
-    { t: 6.1, pose: rise },      // выпрямился, грудь вверх
-    { t: 6.65, pose: settle },   // осел
-    { t: 7.3, pose: up },        // стоит
+    { t: 4.15, pose: sit },      // сел, упёрся ладонями в пол
+    { t: 4.55, pose: press },    // давит на ладони: таз отрывается, корпус вперёд
+    { t: 5.1, pose: push },      // толчок — ладони отрываются
+    { t: 5.65, pose: kneel },    // на колене
+    { t: 6.45, pose: rise },     // выпрямился, грудь вверх
+    { t: 7.0, pose: settle },    // осел
+    { t: 7.65, pose: up },       // стоит
   ], { Head: 0.14, neck_01: 0.08, spine_03: 0.03, clavicle_l: 0.06, clavicle_r: 0.06, upperarm_l: 0.1, upperarm_r: 0.1,
-    lowerarm_l: 0.16, lowerarm_r: 0.16, hand_l: 0.2, hand_r: 0.2 });
+    lowerarm_l: 0.16, lowerarm_r: 0.16, hand_l: 0.2, hand_r: 0.2 }, postProcess(model, [
+    // ладони у таза: кладёт, пока приходит в себя, и держится, пока садится
+    { plant, from: [2.25, 2.75], to: [5.05, 5.35], fingers: (side) => [side * 0.45, 0, 0.9], pole: (side) => [side * 0.7, 0.2, -0.7] },
+  ]));
 }
