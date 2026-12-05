@@ -1,10 +1,10 @@
 {
-  "sky": { "top": "#5f9cc6", "horizon": "#d6dcd2", "fogNear": 50, "fogFar": 190,
-    "haze": { "color": "#f2b46e", "start": 12, "density": 0.018, "falloff": 0.3, "amount": 0.6, "skyHeight": 0.12 } },
+  "sky": { "top": "#4a8bd6", "horizon": "#bfd5d6", "fogNear": 35, "fogFar": 210,
+    "haze": { "color": "#e8c98c", "start": 14, "density": 0.016, "falloff": 0.22, "amount": 0.45, "skyHeight": 0.1 } },
   "lighting": {
-    "toneMapping": "aces", "exposure": 1.25,
-    "sun": "#ffd9a6", "sunIntensity": 3.4, "sunDirection": [-0.45, 0.75, 0.5],
-    "sky": "#b9cbe6", "ground": "#9c8466", "hemiIntensity": 1.7
+    "toneMapping": "aces", "exposure": 1.2,
+    "sun": "#ffe3b8", "sunIntensity": 3.6, "sunDirection": [-0.45, 0.75, 0.5],
+    "sky": "#b7d0f2", "ground": "#88804e", "hemiIntensity": 1.55
   },
   "spawn": [16.71, -9.4, 69.99],
   "floor": {
@@ -16,6 +16,9 @@
   },
   "zones": [
     { "type": "cave", "darkness": 0.08, "exposureInside": 2.0 },
+    { "type": "wildwood", "center": [0, -32], "clearing": [50, 56], "outer": 125, "spacing": 15, "count": 170,
+      "redRadius": 1.45, "seed": 3, "sunDirection": [-0.45, 0.75, 0.5], "grassCount": 14000,
+      "avoid": [[-16, 20, 34, 98]], "avoidSpots": [[3.7, 81.4, 8], [0.5, 38, 9]], "corridor": [[-3, -86], [-6, -115], [-9, -170]] },
     {
       "id": "ruins", "type": "ruins", "center": [0, -32], "size": [110, 110], "seed": 5,
       "path": [[0, 24], [1, 8], [0, -10], [0, -32], [0, -50], [-5, -68], [-3, -88]], "pathWidth": 4.5, "tile": 5,

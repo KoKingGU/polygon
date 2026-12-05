@@ -72,7 +72,8 @@ async function start() {
   input.setPointerLockTarget(renderer.domElement);
   const target = new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z);
   rig.snapTo(target);
-  const post = createPost(renderer, scene, rig.camera, quality.bloom ? CONFIG.graphics.bloom : null);
+  const post = createPost(renderer, scene, rig.camera, quality.bloom ? CONFIG.graphics.bloom : null,
+    quality.shadowMap > 512 ? CONFIG.graphics.grade : null);
 
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -102,7 +103,7 @@ async function start() {
     }, { boxes, enemies, groundHeight: zones.groundHeight });
     for (const e of hits) hitDummy(e, player.pos.x, player.pos.z);
     updateDummies(enemies, dt);
-    zones.update(dt, { player });
+    zones.update(dt, { player, camera: rig.camera });
     updateTargetMarker(marker, player.target);
     view.sync(player, dt);
 

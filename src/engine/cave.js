@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { steleGeometry } from './ruins.js';
+import { cutFloorRect } from './world.js';
 
 const DIR = 'assets/cave/', TEX = 'assets/textures/cave/', RUINS = 'assets/textures/ruins/';
 
@@ -22,13 +23,14 @@ export async function buildCave(scene, z, bust, renderer) {
     t.anisotropy = renderer.capabilities.getMaxAnisotropy();
     return t;
   };
-  const [L, gridBuf, gltf, rock, rockN, flo, floN, waterN, flag, flagN, stone, stoneN, ...steles] = await Promise.all([
+  const [L, gridBuf, gltf, rock, rockN, flo, floN, waterN, flag, flagN, stone, stoneN, moss, mossN, ...steles] = await Promise.all([
     fetch(bust(DIR + 'cave.json')).then((r) => r.json()),
     fetch(bust(DIR + 'grid.bin')).then((r) => r.arrayBuffer()),
     new GLTFLoader().loadAsync(bust(DIR + 'cave.glb')),
     tex('rock_color.jpg', true), tex('rock_normal.jpg', false), tex('floor_color.jpg', true), tex('floor_normal.jpg', false),
     tex('water_normal.jpg', false), tex('flag_color.jpg', true), tex('flag_normal.jpg', false),
     tex('stone_color.jpg', true, RUINS), tex('stone_normal.jpg', false, RUINS),
+    tex('floor_color.jpg', true, 'assets/textures/forest/'), tex('floor_normal.jpg', false, 'assets/textures/forest/'),
     ...[0, 1, 2].flatMap((i) => [tex(`stele${i}_color.jpg`, true, RUINS), tex(`stele${i}_normal.jpg`, false, RUINS)]),
   ]);
   const grid = makeGrid(L.grid, gridBuf);
@@ -40,7 +42,7 @@ export async function buildCave(scene, z, bust, renderer) {
 
   // ---------- камень ----------
   const hemiComp = { value: 1 };
-  const rockMat = rockMaterial({ side: rock, sideN: rockN, top: flo, topN: floN, rs: 0.3, ts: 0.42, flag, flagN, hall: L.hall }, hemiComp);
+  const rockMat = rockMaterial({ side: rock, sideN: rockN, top: flo, topN: floN, rs: 0.3, ts: 0.42, flag, flagN, hall: L.hall, moss, mossN }, hemiComp);
   // камень храма (тёсаный) и резные лица с иероглифами — как у колонн у руин
   const stoneMat = rockMaterial({ side: stone, sideN: stoneN, top: stone, topN: stoneN, rs: 0.33, ts: 0.33 }, hemiComp);
   const glyphMats = [0, 1, 2].map((i) => caveLit(new THREE.MeshStandardMaterial({
@@ -75,7 +77,7 @@ export async function buildCave(scene, z, bust, renderer) {
   group.add(m.group);
 
   // ---------- пол-полигон над пещерой не нужен ----------
-  cutFloor(scene, L.region);
+  cutFloorRect(scene, L.region);
 
   // ---------- глаза привыкают к темноте ----------
   const hemi = scene.children.find((o) => o.isHemisphereLight);
@@ -184,6 +186,7 @@ function rockMaterial(T, hemiComp) {
     Object.assign(sh.uniforms, {
       uRock: { value: T.side }, uRockN: { value: T.sideN }, uFloor: { value: T.top }, uFloorN: { value: T.topN },
       uFlag: { value: T.flag ?? T.top }, uFlagN: { value: T.flagN ?? T.topN },
+      uMoss: { value: T.moss ?? T.top }, uMossN: { value: T.mossN ?? T.topN }, uMossOn: { value: T.moss ? 1 : 0 },
       uHall: { value: hall ? new THREE.Vector4(hall.c[0], hall.c[1], hall.r[0], hall.r[1]) : new THREE.Vector4(0, 0, 0.001, 0.001) },
       uHallY: { value: hall ? hall.floor + 0.9 : -999 },
     });
@@ -194,7 +197,7 @@ function rockMaterial(T, hemiComp) {
         vWNrm = normalize( mat3( modelMatrix ) * objectNormal );`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform sampler2D uRock, uRockN, uFloor, uFloorN, uFlag, uFlagN; uniform vec4 uHall; uniform float uHallY;
+        uniform sampler2D uRock, uRockN, uFloor, uFloorN, uFlag, uFlagN, uMoss, uMossN; uniform vec4 uHall; uniform float uHallY, uMossOn;
         varying vec3 vWPos; varying vec3 vWNrm;
         const float RS = ${T.rs.toFixed(3)}; const float FS = ${T.ts.toFixed(3)}; const float GS = 0.208;
         float ch2( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
@@ -203,24 +206,32 @@ function rockMaterial(T, hemiComp) {
       .replace('#include <map_fragment>', `
         vec3 cwn = normalize( vWNrm );
         vec3 bw = pow( abs( cwn ), vec3( 4.0 ) ); bw /= ( bw.x + bw.y + bw.z );
-        float topW = smoothstep( 0.5, 0.85, cwn.y );
+        float topW = smoothstep( 0.42, 0.8, cwn.y );
         vec2 hq = ( vWPos.xz - uHall.xy ) / uHall.zw;
         float flagW = topW * ( 1.0 - smoothstep( 0.86, 0.98, dot( hq, hq ) ) ) * ( 1.0 - step( uHallY, vWPos.y ) )
           * smoothstep( 0.28, 0.5, cvn( vWPos.xz * 0.32 ) * 0.7 + cvn( vWPos.xz * 1.1 ) * 0.3 );
         vec3 cX = texture2D( uRock, vWPos.zy * RS ).rgb;
         vec3 cZ = texture2D( uRock, vWPos.xy * RS ).rgb;
-        vec3 cTop = mix( texture2D( uFloor, vWPos.xz * FS ).rgb, texture2D( uFlag, vWPos.xz * GS ).rgb, flagW );
+        // снаружи на верхушке скалы — лесная подстилка с мхом (холм в лесу)
+        float outW = uMossOn * smoothstep( 0.35, 0.7, vCave.b ) * smoothstep( 0.2, 1.2, vWPos.y );   // снаружи пещеры
+        float mossW = outW * smoothstep( 0.35, 0.6, cvn( vWPos.xz * 0.21 ) * 0.45 + cwn.y * 0.75 );
+        vec3 cTop = mix( mix( texture2D( uFloor, vWPos.xz * FS ).rgb, texture2D( uFlag, vWPos.xz * GS ).rgb, flagW ),
+                         texture2D( uMoss, vWPos.xz * 0.2 ).rgb * 1.1, mossW );
         vec3 cY = mix( texture2D( uRock, vWPos.xz * RS ).rgb, cTop, topW );
         vec3 cc = cX * bw.x + cY * bw.y + cZ * bw.z;
+        cc *= mix( 1.0, 1.75, outW * ( 1.0 - topW ) );               // снаружи камень обветренный, светлее
+        // мох и по крутым местам — пятнами
+        cc = mix( cc, texture2D( uMoss, vWPos.xz * 0.2 + vWPos.y * 0.1 ).rgb * 0.95, outW * ( 1.0 - topW ) * smoothstep( 0.55, 0.75, cvn( vWPos.xz * 0.35 + vWPos.y * 0.3 ) ) * 0.85 );
         float wet = vCave.g;
-        cc *= mix( 0.84, 1.16, vCave.a ) * mix( 1.0, 0.5, wet );
+        cc *= mix( 0.84, 1.16, vCave.a ) * mix( 1.0, 0.5, wet * ( 1.0 - outW ) );
         diffuseColor.rgb *= cc;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix( 0.93, 0.16, wet * wet * 0.7 + wet * 0.3 );`)
       .replace('#include <normal_fragment_maps>', `
         vec3 tX = texture2D( uRockN, vWPos.zy * RS ).xyz * 2.0 - 1.0;
         vec3 tZ = texture2D( uRockN, vWPos.xy * RS ).xyz * 2.0 - 1.0;
-        vec3 tTop = mix( texture2D( uFloorN, vWPos.xz * FS ).xyz, texture2D( uFlagN, vWPos.xz * GS ).xyz, flagW );
+        vec3 tTop = mix( mix( texture2D( uFloorN, vWPos.xz * FS ).xyz, texture2D( uFlagN, vWPos.xz * GS ).xyz, flagW ),
+                         texture2D( uMossN, vWPos.xz * 0.2 ).xyz, mossW );
         vec3 tY = mix( texture2D( uRockN, vWPos.xz * RS ).xyz, tTop, topW ) * 2.0 - 1.0;
         tX = vec3( tX.xy + cwn.zy, abs( tX.z ) * cwn.x );
         tY = vec3( tY.xy + cwn.xz, abs( tY.z ) * cwn.y );
@@ -723,23 +734,6 @@ function particles(max, renderer, { additive }) {
       for (const k of ['position', 'aSize', 'aAlpha', 'aColor']) g.attributes[k].needsUpdate = true;
     },
   };
-}
-
-/** Полигон-пол (клетки) не рисуется над участком пещеры. */
-function cutFloor(scene, [x0, z0, x1, z1]) {
-  const floor = scene.getObjectByName('Floor');
-  if (!floor) return;
-  const prev = floor.material.onBeforeCompile;
-  floor.material.onBeforeCompile = (sh, r) => {
-    prev?.(sh, r);
-    sh.uniforms.uCut = { value: new THREE.Vector4(x0, z0, x1, z1) };
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vCutW;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvCutW = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 uCut; varying vec2 vCutW;')
-      .replace('void main() {', 'void main() {\nif ( vCutW.x > uCut.x && vCutW.x < uCut.z && vCutW.y > uCut.y && vCutW.y < uCut.w ) discard;');
-  };
-  floor.material.customProgramCacheKey = () => 'floor-cut';
-  floor.material.needsUpdate = true;
 }
 
 function stripUv(g) {

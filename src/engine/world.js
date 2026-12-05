@@ -279,3 +279,22 @@ export function updateTargetMarker(marker, target) {
   marker.visible = !!target;
   if (target) marker.position.set(target.x, 0.02, target.z);
 }
+
+/** Клетчатый пол полигона не рисуется внутри прямоугольника (тут уже своя земля). Можно звать несколько раз. */
+export function cutFloorRect(scene, rect) {
+  const floor = scene.getObjectByName('Floor');
+  if (!floor) return;
+  const cuts = (floor.userData.cuts ??= []);
+  cuts.push(new THREE.Vector4(...rect));
+  floor.material.onBeforeCompile = (sh) => {
+    sh.uniforms.uCuts = { value: cuts };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vCutW;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvCutW = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nuniform vec4 uCuts[ ${cuts.length} ]; varying vec2 vCutW;`)
+      .replace('void main() {', `void main() {
+        for ( int i = 0; i < ${cuts.length}; i ++ ) { vec4 c = uCuts[ i ]; if ( vCutW.x > c.x && vCutW.x < c.z && vCutW.y > c.y && vCutW.y < c.w ) discard; }`);
+  };
+  floor.material.customProgramCacheKey = () => 'floor-cut-' + cuts.length;
+  floor.material.needsUpdate = true;
+}
+

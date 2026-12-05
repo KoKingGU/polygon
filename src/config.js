@@ -140,7 +140,7 @@ export const CONFIG = {
   sun: {
     direction: [0.696, 0.707, -0.123],
     shadows: true,
-    shadowArea: 30,     // половина стороны квадрата с тенями вокруг игрока, м
+    shadowArea: 40,     // половина стороны квадрата с тенями вокруг игрока, м
   },
 
   // Графика. Для слабого ноутбука: pixelRatio 1 и без сглаживания.
@@ -149,11 +149,14 @@ export const CONFIG = {
   // оно роняло FPS с 60 до 30–40. Без свечения кадр рисуется напрямую, быстрее.
   graphics: {
     low:  { pixelRatio: 0.75, antialias: false, shadowMap: 512, bloom: false },
-    normal: { pixelRatio: 1, antialias: false, shadowMap: 4096, bloom: false },
+    normal: { pixelRatio: 1, antialias: false, shadowMap: 4096, bloom: true },
     high: { pixelRatio: 2, antialias: true, shadowMap: 4096, bloom: true },
     // strength — сила свечения, radius — насколько широко расплывается,
     // threshold — с какой яркости начинает светиться (меньше — светится больше мест);
     // resolution — в каком разрешении считать свечение (0.25 — четверть экрана, быстрее; 0.5 — половина).
-    bloom: { strength: 0.45, radius: 0.55, threshold: 0.85, resolution: 0.25 },
+    bloom: { strength: 0.5, radius: 0.6, threshold: 0.8, resolution: 0.35 },
+    // цветокоррекция (как в фэнтези-играх): насыщенность, контраст, тёплые света/холодные тени, затемнение краёв.
+    // На low выключена. Чтобы убрать совсем — grade: null.
+    grade: { saturation: 1.16, contrast: 1.06, warmth: 0.035, vignette: 0.3 },
   },
 };

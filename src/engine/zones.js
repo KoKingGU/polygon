@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { buildRuins } from './ruins.js';
 import { buildCave } from './cave.js';
+import { buildForest } from './forest.js';
 import { createGroundHeight } from './ground_height.js';
 
 /**
@@ -22,6 +23,9 @@ export async function buildZones(scene, zones = [], makeBox, bust = (u) => u, re
     else if (z.type === 'ruins') {
       const r = await buildRuins(scene, z, makeBox, bust, renderer);
       boxes.push(...r.boxes); walk.push(...(r.walk ?? [])); updaters.push(r.update);
+    } else if (z.type === 'wildwood') {
+      const f = await buildForest(scene, z, bust, renderer, (x, zz) => { for (const g of grounds) { const h = g(x, zz); if (h !== null) return h; } return null; });
+      boxes.push(...f.boxes); updaters.push(f.update);
     } else if (z.type === 'cave') {
       const c = await buildCave(scene, z, bust, renderer);
       boxes.push(...c.boxes); grounds.push(c.ground); clips.push(c.cameraClip); focus.push(c.shadowFocus);
