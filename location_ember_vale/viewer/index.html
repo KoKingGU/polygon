@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Ember Vale — просмотр экспорта</title>
+<script type="importmap">
+{ "imports": {
+  "three": "../../vendor/three/three.module.min.js",
+  "three/addons/": "../../vendor/three/addons/"
+} }
+</script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #8fbfe8; font: 13px/1.35 system-ui, sans-serif; }
+  canvas { display: block; }
+  #hud { position: fixed; left: 10px; top: 10px; padding: 8px 10px; background: rgba(10, 16, 24, .62); color: #f3ead8;
+         border-radius: 6px; white-space: pre; pointer-events: none; }
+  #help { position: fixed; right: 10px; bottom: 10px; padding: 6px 9px; background: rgba(10, 16, 24, .5); color: #dfe6ee;
+          border-radius: 6px; white-space: pre; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="hud">загрузка…</div>
+<div id="help">WASD / QE — полёт, Shift — быстрее, мышь (зажать) — обзор
+1…9, 0 — точки обзора, F — туман, L — показать LOD цветом</div>
+<script type="module" src="viewer.js"></script>
+</body>
+</html>

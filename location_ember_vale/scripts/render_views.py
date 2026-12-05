@@ -116,7 +116,32 @@ def render_shot(sc, out, name, spec):
     t = time.time(); bpy.ops.render.render(write_still=True); print(name, round(time.time() - t), 's')
 
 
+def shot_camera(spec):
+    """Положение камеры и цель кадра (как в render_shot), в координатах Blender."""
+    px, py, pz, tx, ty, tz, expo, samples, lens = spec
+    outdoor = pz is None or pz > gz(px, py) - 1.0
+    if pz is None: pz = gz(px, py)
+    d = Vector((tx - px, ty - py, 0)).normalized(); right = Vector((d.y, -d.x, 0))
+    loc = Vector((px, py, pz)) - d * 4.2 + right * 0.7 + Vector((0, 0, 2.05))
+    if outdoor: loc.z = max(loc.z, gz(loc.x, loc.y) + 1.2)
+    return loc, Vector((tx, ty, tz)), lens, Vector((px, py, pz))
+
+
+def dump_shots(path):
+    """Те же точки обзора для просмотрщика Three.js (координаты Three: x, z → y, −y → z)."""
+    import json
+    t3 = lambda v: [round(v.x, 2), round(v.z, 2), round(-v.y, 2)]
+    J = {}
+    for name, spec in shots().items():
+        loc, tgt, lens, player = shot_camera(spec)
+        J[name] = {'camera': t3(loc), 'target': t3(tgt), 'lens': lens, 'player': t3(player)}
+    with open(path, 'w') as f: json.dump(J, f, indent=1)
+    print('shots →', path)
+
+
 def main():
+    if sys.argv[1] == '--dump-shots':
+        dump_shots(sys.argv[2]); return
     blend, out = sys.argv[1], sys.argv[2]
     only = sys.argv[3:]
     bpy.ops.wm.open_mainfile(filepath=blend)
