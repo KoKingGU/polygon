@@ -123,12 +123,12 @@ function buildClip(name, keys, lag = {}, post = null) {
 }
 
 /**
- * Нижняя точка тела (по вершинам модели, кроме кистей) — на уровень пола: тело не уходит в пол и не висит.
+ * Нижняя точка тела (по вершинам модели, кроме предплечий и кистей) — на уровень пола: тело не уходит в пол и не висит.
  */
 function makeGrounder(model) {
   const meshes = [];
   model.traverse((o) => { if (o.isSkinnedMesh) meshes.push(o); });
-  const hand = /hand|thumb|index|middle|ring|pinky/;
+  const hand = /lowerarm|hand|thumb|index|middle|ring|pinky/;   // предплечья и кисти ставит IK, их не считаем
   const lists = meshes.map((m) => {
     const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight, keep = [];
     for (let i = 0; i < si.count; i += 2) {
@@ -214,12 +214,38 @@ function postProcess(model, phases) {
         const key = ph.from[0] + s;
         if (wPrev[key] !== undefined && tPrev !== null) w = Math.max(w, wPrev[key] - (t - tPrev) / 0.25);
         wPrev[key] = w;
-        armIK(model, P, s, pl.p, ph.pole(pl.side), w);
+        let target = pl.p;
+        if (ph.slide) {
+          const k = 1 - ease(ramp(t, ...ph.slide.at));
+          target = pl.p.clone().add(new THREE.Vector3(...ph.slide.off(pl.side)).multiplyScalar(k));
+        }
+        armIK(model, P, s, target, ph.pole(pl.side), w);
         palmDown(model, P, s, ph.fingers(pl.side), w);
+        if (ph.twitch && ph.twitch.s === s) {
+          const [a, b] = ph.twitch.at, bump = (t0, t1) => { const u = ramp(t, t0, t1); return Math.sin(Math.PI * u) ** 2; };
+          const mid = a + (b - a) * 0.15;
+          liftFingers(model, P, s, ['index_01', 'middle_01'], 24 * bump(a, b - 0.1) * w);
+          liftFingers(model, P, s, ['ring_01', 'pinky_01'], 13 * bump(mid, b) * w);
+        }
       }
     }
     tPrev = t;
   };
+}
+
+/** Приподнять пальцы кисти (поворот у основания, кончики — вверх от пола) на deg градусов. */
+function liftFingers(model, P, s, names, deg) {
+  if (Math.abs(deg) < 0.01) return;
+  for (const nm of names) {
+    const bone = `${nm}_${s}`;
+    if (!P[bone]) continue;
+    const at = (n) => worldAt(model, P, n);
+    const b0 = at(bone), tip = at(bone.replace('_01_', '_03_'));
+    const f = tip.clone().sub(b0).normalize();
+    const n = new THREE.Vector3(0, -1, 0);                // ладонь смотрит в пол
+    const ax = n.clone().cross(f).normalize();             // поворот вокруг этой оси поднимает кончик вверх
+    turnWorld(model, P, bone, ax, deg);
+  }
 }
 
 /** Смесь двух поз (k: 0 — A, 1 — B). */
@@ -312,18 +338,18 @@ export function makeWakeUpClip(clips, model) {
   turnWorld(model, prep, 'Head', 'x', 18); turnWorld(model, prep, 'spine_03', 'x', 6);
   for (const s of ['l', 'r']) { turnWorld(model, prep, `thigh_${s}`, 'x', -22); turnWorld(model, prep, `calf_${s}`, 'x', 38); }
 
-  // давит на ладони: корпус вперёд, таз приподнимается (ладони держит IK)
+  // давит на ладони: верх тела подаётся вперёд, таз остаётся на полу (ладони держит IK)
   const press = clonePose(sit);
-  turnWorld(model, press, 'spine_01', 'x', 12); turnWorld(model, press, 'Head', 'x', 8);
-  moveWorld(model, press, 'pelvis', 0, 0.05, 0.06);
+  turnWorld(model, press, 'spine_01', 'x', 20); turnWorld(model, press, 'spine_02', 'x', 6); turnWorld(model, press, 'Head', 'x', 8);
+  moveWorld(model, press, 'pelvis', 0, 0, 0.05);
   // ---- вес: наклон вперёд над стопами и толчок руками ----
-  const push = blendPose(sit, kneel, 0.45);
-  turnWorld(model, push, 'pelvis', 'x', 26); turnWorld(model, push, 'spine_02', 'x', 14); turnWorld(model, push, 'spine_03', 'x', 6);
-  moveWorld(model, push, 'pelvis', 0, -0.04, 0);
+  // таз не поворачиваем (иначе ноги уходят назад и тело подбрасывает) — вперёд наклоняется только спина
+  const push = blendPose(press, kneel, 0.5);
+  turnWorld(model, push, 'spine_01', 'x', 10); turnWorld(model, push, 'spine_02', 'x', 12); turnWorld(model, push, 'spine_03', 'x', 6);
   for (const s of ['l', 'r']) {
     const side = worldAt(model, push, `upperarm_${s}`).x > worldAt(model, push, 'pelvis').x ? 1 : -1;
-    aim(model, push, `upperarm_${s}`, `lowerarm_${s}`, [0.25 * side, -0.9, 0.2]);
-    aim(model, push, `lowerarm_${s}`, `hand_${s}`, [0.05 * side, -1, 0.05]);
+    aim(model, push, `upperarm_${s}`, `lowerarm_${s}`, [0.25 * side, -0.85, 0.3]);
+    aim(model, push, `lowerarm_${s}`, `hand_${s}`, [0.05 * side, -0.6, 0.8]);
   }
   // выпрямляется с «перелётом»: грудь вверх-назад, потом оседает (колени мягко сгибаются) и встаёт
   const rise = clonePose(up);
@@ -334,22 +360,29 @@ export function makeWakeUpClip(clips, model) {
   moveWorld(model, settle, 'pelvis', 0, -0.045, 0);
   turnWorld(model, settle, 'spine_02', 'x', 4); turnWorld(model, settle, 'Head', 'x', 5);
 
-  return buildClip('WakeUp', [
+  const keys = [
     { t: 0.0, pose: lying },
     { t: 1.0, pose: L1 },        // вдох
     { t: 1.8, pose: L2 },        // выдох, голова набок
     { t: 2.6, pose: L3 },        // вдох, рука шевельнулась
     { t: 3.3, pose: prep },      // подбородок к груди, колени подтянуты
     { t: 4.15, pose: sit },      // сел, упёрся ладонями в пол
-    { t: 4.55, pose: press },    // давит на ладони: таз отрывается, корпус вперёд
-    { t: 5.1, pose: push },      // толчок — ладони отрываются
+    { t: 4.55, pose: press },    // давит на ладони, верх тела подаётся вперёд
+    { t: 5.1, pose: push },      // вес над стопами, ладони отрываются
     { t: 5.65, pose: kneel },    // на колене
     { t: 6.45, pose: rise },     // выпрямился, грудь вверх
     { t: 7.0, pose: settle },    // осел
     { t: 7.65, pose: up },       // стоит
-  ], { Head: 0.14, neck_01: 0.08, spine_03: 0.03, clavicle_l: 0.06, clavicle_r: 0.06, upperarm_l: 0.1, upperarm_r: 0.1,
+  ];
+  // каждая опорная поза — нижней точкой на полу: сплайн не проваливается и потом не «подбрасывает» тело
+  for (const k of keys) { k.pose = clonePose(k.pose); moveWorld(model, k.pose, 'pelvis', 0, 0.004 - lowestOf(k.pose), 0); }
+  return buildClip('WakeUp', keys, { Head: 0.14, neck_01: 0.08, spine_03: 0.03, clavicle_l: 0.06, clavicle_r: 0.06, upperarm_l: 0.1, upperarm_r: 0.1,
     lowerarm_l: 0.16, lowerarm_r: 0.16, hand_l: 0.2, hand_r: 0.2 }, postProcess(model, [
     // ладони у таза: кладёт, пока приходит в себя, и держится, пока садится
-    { plant, from: [2.25, 2.75], to: [5.05, 5.35], fingers: (side) => [side * 0.45, 0, 0.9], pole: (side) => [side * 0.7, 0.2, -0.7] },
+    { plant, from: [2.25, 2.75], to: [5.05, 5.35], fingers: (side) => [side * 0.45, 0, 0.9], pole: (side) => [side * 0.7, 0.2, -0.7],
+      // нащупывает опору: ладонь касается пола чуть снаружи-сзади и проводит по нему к месту упора
+      slide: { at: [2.72, 3.2], off: (side) => [side * 0.07, 0, -0.09] },
+      // пальцы правой руки шевелятся, когда ладонь легла: приподнялись и снова прижались к полу
+      twitch: { s: 'r', at: [3.2, 3.85] } },
   ]));
 }
