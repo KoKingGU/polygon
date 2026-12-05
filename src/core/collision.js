@@ -35,15 +35,22 @@ export function convexHull(points) {
   return lo.concat(hi);
 }
 
-/** Выталкивает круг (pos.x, pos.z, r) из всех препятствий. Меняет pos. */
+/**
+ * Выталкивает круг (pos.x, pos.z, r) из всех препятствий. Меняет pos.
+ * kind 'custom' — препятствие со своей проверкой: b.resolve(pos, r) (например, стены по карте местности).
+ */
 export function resolveCircle(pos, r, obstacles) {
   for (const b of obstacles) {
-    if (b.kind === 'grid') pushFromGrid(pos, r, b);
+    if (b.kind === 'custom') b.resolve(pos, r);
+    else if (b.kind === 'grid') pushFromGrid(pos, r, b);
     else if (b.kind === 'circle') pushFromCircle(pos, r, b);
     else if (b.kind === 'poly') pushFromPolygon(pos, r, b);
     else pushFromBox(pos, r, b);
   }
 }
+
+/** Вытолкнуть круг из прямоугольника { x, z, hx, hz } — для своих проверок ('custom'). */
+export function pushOutOfBox(pos, r, b) { pushFromBox(pos, r, b); }
 
 function pushFromBox(pos, r, b) {
   const cx = Math.max(b.x - b.hx, Math.min(pos.x, b.x + b.hx));

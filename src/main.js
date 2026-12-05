@@ -18,6 +18,7 @@ import { createAudio } from './engine/audio.js';
 import { CameraRig } from './engine/camera_rig.js';
 import { buildZones } from './engine/zones.js';
 import { createPost } from './engine/post.js';
+import { buildEmberVale } from './engine/ember_vale.js';
 
 const V = window.GAME_VERSION && !window.GAME_VERSION.startsWith('__') ? window.GAME_VERSION : 'dev';
 const bust = (url) => (V === 'dev' ? url : `${url}?v=${encodeURIComponent(V)}`);
@@ -35,21 +36,33 @@ async function start() {
 
   const level = await (await fetch(bust('data/level.json'))).json();
   const renderer = createRenderer(document.body, quality);
-  const { scene, sun, floor, objects } = createScene(level, CONFIG, quality);
-  const zonesReady = buildZones(scene, level.zones, makeBox, bust, renderer); // локации на полигоне
-  // Цветокоррекция: «кино» (ACES) или как есть; яркость — exposure. Задаётся в level.lighting.
+  // ?vale — Долина Тлеющего Света (отдельная локация, assets/ember_vale); иначе — наш мир из data/level.json
+  const vale = new URLSearchParams(location.search).has('vale') ? await buildEmberVale(renderer, bust, quality) : null;
+  let scene, sun, floor = null, objects = null, zonesReady, spawn = level.spawn ?? [0, 0, 0];
   const L = level.lighting ?? {};
-  renderer.toneMapping = L.toneMapping === 'aces' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
-  renderer.toneMappingExposure = L.exposure ?? 1;
+  if (vale) {
+    ({ scene, sun, spawn } = vale);
+    zonesReady = Promise.resolve(vale.world);
+    renderer.toneMapping = THREE.AgXToneMapping;
+    renderer.toneMappingExposure = vale.exposure;
+  } else {
+    ({ scene, sun, floor, objects } = createScene(level, CONFIG, quality));
+    zonesReady = buildZones(scene, level.zones, makeBox, bust, renderer); // локации на полигоне
+    // Цветокоррекция: «кино» (ACES) или как есть; яркость — exposure. Задаётся в level.lighting.
+    renderer.toneMapping = L.toneMapping === 'aces' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    renderer.toneMappingExposure = L.exposure ?? 1;
+  }
   const loader = new GLTFLoader();
 
   const [gltf, { boxes, enemies }, zones, blade] = await Promise.all([
     loader.loadAsync(bust(CONFIG.player.model)),
-    buildObjects(objects, level.objects ?? [], loader, makeBox),
+    vale ? { boxes: [], enemies: [] } : buildObjects(objects, level.objects ?? [], loader, makeBox),
     zonesReady,
-    buildSword(renderer, bust, { sunDirection: L.sunDirection }).catch((e) => { console.warn('Меч не загрузился, будет простой', e); return null; }),
+    buildSword(renderer, bust, { sunDirection: vale ? vale.sunDirection : L.sunDirection }).catch((e) => { console.warn('Меч не загрузился, будет простой', e); return null; }),
   ]);
-  boxes.push(...zones.boxes);
+  // в долине список препятствий живой (меняется по мере движения героя) — берём его как есть
+  const obstacles = vale ? zones.boxes : boxes;
+  if (!vale) boxes.push(...zones.boxes);
   const view = new CharacterView(gltf, CONFIG.player, blade);
   scene.add(view.root);
   // эффекты удара и звуки клинка
@@ -62,18 +75,21 @@ async function start() {
   let lastSwing = 0, wasArmed = false, wasDead = false;
   const swordEnvMats = [];
   blade?.group.traverse((o) => { if (o.material?.envMap) { o.material.userData.envBase = o.material.envMapIntensity; swordEnvMats.push(o.material); } });
-  const player = new PlayerLogic(CONFIG.player, level.spawn ?? [0, 0, 0], view.animLengths(), view.rootMotion);
+  const player = new PlayerLogic(CONFIG.player, spawn, view.animLengths(), view.rootMotion);
   const marker = createTargetMarker(); // кружок под целью удара
   scene.add(marker);
 
   const rig = new CameraRig(CONFIG.camera, window.innerWidth / window.innerHeight);
-  rig.setWorld(zones.cameraClip, (x, z) => zones.groundHeight(x, z, 99)); // камера не лезет в скалы пещеры
+  rig.setWorld(zones.cameraClip, zones.cameraGround ?? ((x, z) => zones.groundHeight(x, z, 99))); // камера не лезет в скалы
+  if (vale) { rig.camera.far = 3000; rig.camera.updateProjectionMatrix(); } // долина — 1 км, видно далеко
   const input = new Input(window);
   input.setPointerLockTarget(renderer.domElement);
   const target = new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z);
   rig.snapTo(target);
-  const post = createPost(renderer, scene, rig.camera, quality.bloom ? CONFIG.graphics.bloom : null,
-    quality.shadowMap > 512 ? CONFIG.graphics.grade : null);
+  const post = vale
+    ? createPost(renderer, scene, rig.camera, quality.bloom ? vale.bloom : null, null)
+    : createPost(renderer, scene, rig.camera, quality.bloom ? CONFIG.graphics.bloom : null,
+      quality.shadowMap > 512 ? CONFIG.graphics.grade : null);
 
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -100,7 +116,7 @@ async function start() {
       attack: input.justPressed('attack'),
       die: input.justPressed('die'),
       aimAtCamera: true,
-    }, { boxes, enemies, groundHeight: zones.groundHeight });
+    }, { boxes: obstacles, enemies, groundHeight: zones.groundHeight });
     for (const e of hits) hitDummy(e, player.pos.x, player.pos.z);
     updateDummies(enemies, dt);
     zones.update(dt, { player, camera: rig.camera });
@@ -130,9 +146,11 @@ async function start() {
 
     target.set(player.pos.x, player.pos.y, player.pos.z);
     rig.update(target, dt);
-    followFloor(floor, target);
-    const focus = zones.shadowFocus(player.pos); // в пещере тени держим на всю пещеру
-    followSun(sun, focus?.center ?? target, focus?.area);
+    if (floor) followFloor(floor, target);
+    if (!zones.ownsSun) {
+      const focus = zones.shadowFocus(player.pos); // в пещере тени держим на всю пещеру
+      followSun(sun, focus?.center ?? target, focus?.area);
+    }
     // в темноте отражения неба на клинке гаснут
     const lightK = Math.max(0.06, zones.light());
     for (const m of swordEnvMats) m.envMapIntensity = m.userData.envBase * lightK;
