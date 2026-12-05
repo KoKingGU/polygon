@@ -28,7 +28,7 @@ const clips = Object.fromEntries(gltf.animations.map((c) => [c.name, c]));
 const mixer = new THREE.AnimationMixer(model);
 const clip = makeWakeUpClip(clips, model);
 const action = mixer.clipAction(clip); action.play();
-window.clipDuration = clip.duration;
+window.clipDuration = clip.duration; window.maxLift = clip.userData?.maxLift;
 window.show = (t, view = 'side') => {
   action.time = t; mixer.update(0);
   if (view === 'hand_l' || view === 'hand_r') {   // крупно кисть (проверка ладони и пальцев)

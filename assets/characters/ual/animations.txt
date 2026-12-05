@@ -17,3 +17,6 @@ Sword_Regular_B_Rec_RM = UAL2_Standard_RM.glb:Sword_Regular_B_Rec
 Sword_Regular_C_RM = UAL2_Standard_RM.glb:Sword_Regular_C
 # Второй набор (UAL2):
 Idle_FoldArms_Loop
+# Пробуждение (вставание из положения лёжа) и тяжёлое комбо для второго меча:
+LayToIdle
+Sword_Heavy_Combo_RM = UAL2_Standard_RM.glb:Sword_Heavy_Combo
