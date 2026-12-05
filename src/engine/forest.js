@@ -15,25 +15,73 @@ const TEX = 'assets/textures/forest/';
  *      redRadius (ближе — красные кроны), avoid: [[x0, z0, x1, z1], ...], corridor: [[x, z], ...] (тропа) }
  * @returns { boxes, update(dt, ctx) }
  */
-export async function buildForest(scene, z, bust, renderer, groundAt = () => null) {
+function loadTex(renderer, bust) {
   const loader = new THREE.TextureLoader();
-  const tex = async (name, srgb, repeat = true) => {
+  return async (name, srgb, repeat = true) => {
     const t = await loader.loadAsync(bust(TEX + name));
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = renderer.capabilities.getMaxAnisotropy();
     return t;
   };
-  const [leafG, leafR, bark, barkN, floor, floorN, blades, fern] = await Promise.all([
+}
+
+/** Кора и листва (зелёная, красная) — общие для леса и деревьев у руин. */
+async function treeKit(renderer, bust) {
+  const tex = loadTex(renderer, bust);
+  const [leafG, leafR, bark, barkN] = await Promise.all([
     tex('leaves_green.png', true, false), tex('leaves_red.png', true, false), tex('bark_color.jpg', true), tex('bark_normal.jpg', false),
-    tex('floor_color.jpg', true), tex('floor_normal.jpg', false), tex('grass_blades.png', true, false), tex('fern.png', true, false),
+  ]);
+  const time = { value: 0 }, sunView = { value: new THREE.Vector3(0, 1, 0) };
+  return {
+    time, sunView,
+    barkMat: new THREE.MeshStandardMaterial({ map: bark, normalMap: barkN, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 0.95 }),
+    leafG: foliageMaterial(leafG, time, sunView), leafR: foliageMaterial(leafR, time, sunView),
+    update(dt, ctx, sunDir) {
+      time.value += dt;
+      if (ctx?.camera) sunView.value.copy(sunDir).transformDirection(ctx.camera.matrixWorldInverse);
+    },
+  };
+}
+
+/**
+ * Небольшие деревья в том же стиле, что лес (для руин): list — [{ x, z, h, red }].
+ * @returns { group, boxes, update(dt, ctx) }
+ */
+export async function buildSmallTrees(list, bust, renderer, sunDirection = [-0.45, 0.75, 0.5]) {
+  const kit = await treeKit(renderer, bust);
+  const sunDir = new THREE.Vector3(...sunDirection).normalize();
+  const group = new THREE.Group(), boxes = [], parts = [], green = [], red = [];
+  const rnd = seeded(91);
+  for (const t of list) {
+    const r = seeded(Math.floor(t.x * 97 + t.z * 53) | 0);
+    const tr = giantTree(r, t.h, 0.3 + t.h * 0.012, 0.42);
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(t.x, 0, t.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * 6.28), new THREE.Vector3(1, 1, 1));
+    tr.geo.applyMatrix4(m); parts.push(tr.geo);
+    for (const c of tr.clusters) { c.p.applyMatrix4(m); (t.red ? red : green).push(c); }
+    boxes.push(makeCircle(t.x, t.z, tr.collide));
+  }
+  if (parts.length) {
+    const mesh = new THREE.Mesh(mergeGeometries(parts, false), kit.barkMat);
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  if (green.length) group.add(foliage(green, kit.leafG, rnd, [0.24, 0.62, 0.55]));
+  if (red.length) group.add(foliage(red, kit.leafR, rnd, [0.02, 0.78, 0.5]));
+  return { group, boxes, update: (dt, ctx) => kit.update(dt, ctx, sunDir) };
+}
+
+export async function buildForest(scene, z, bust, renderer, groundAt = () => null) {
+  const tex = loadTex(renderer, bust);
+  const [kit, floor, floorN, blades, fern] = await Promise.all([
+    treeKit(renderer, bust), tex('floor_color.jpg', true), tex('floor_normal.jpg', false), tex('grass_blades.png', true, false), tex('fern.png', true, false),
   ]);
   const rnd = seeded(z.seed ?? 3);
   const [cx, cz] = z.center, [crx, crz] = z.clearing, outer = z.outer ?? 125;
   const group = new THREE.Group();
   group.name = 'Wildwood';
   scene.add(group);
-  const time = { value: 0 }, sunView = { value: new THREE.Vector3(0, 1, 0) };
+  const time = kit.time;
   const sunDir = new THREE.Vector3(...(z.sunDirection ?? [-0.45, 0.75, 0.5])).normalize();
   const boxes = [];
 
@@ -70,7 +118,7 @@ export async function buildForest(scene, z, bust, renderer, groundAt = () => nul
   }
 
   // ---------- деревья ----------
-  const barkMat = new THREE.MeshStandardMaterial({ map: bark, normalMap: barkN, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 0.95 });
+  const barkMat = kit.barkMat;
   const trunkParts = [], green = [], red = [];
   for (const t of trees) {
     const r = seeded(Math.floor(t.x * 131 + t.z * 71) | 0);
@@ -91,8 +139,7 @@ export async function buildForest(scene, z, bust, renderer, groundAt = () => nul
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
   }
-  const leafMatG = foliageMaterial(leafG, time, sunView), leafMatR = foliageMaterial(leafR, time, sunView);
-  group.add(foliage(green, leafMatG, rnd, [0.24, 0.62, 0.55]), foliage(red, leafMatR, rnd, [0.02, 0.78, 0.5]));
+  group.add(foliage(green, kit.leafG, rnd, [0.24, 0.62, 0.55]), foliage(red, kit.leafR, rnd, [0.02, 0.78, 0.5]));
 
   // ---------- земля леса ----------
   const shade = shadeMap(trees, cx, cz, outer + 30);
@@ -114,9 +161,8 @@ export async function buildForest(scene, z, bust, renderer, groundAt = () => nul
   return {
     boxes,
     update(dt, ctx = {}) {
-      time.value += dt;
+      kit.update(dt, ctx, sunDir);
       motes.update();
-      if (ctx.camera) sunView.value.copy(sunDir).transformDirection(ctx.camera.matrixWorldInverse);
     },
   };
 }
@@ -127,7 +173,7 @@ export async function buildForest(scene, z, bust, renderer, groundAt = () => nul
  * Ствол с расширением книзу и рёбрами-контрфорсами, корни, ветви. Возвращает геометрию коры (в осях дерева),
  * точки крон (p — центр пучка, s — размер), радиус столкновения ствола и точки корней.
  */
-function giantTree(r, H, r0) {
+function giantTree(r, H, r0, cs = 1) {
   const parts = [];
   const phase = r() * 6.28, lean = [(r() - 0.5) * 0.06, (r() - 0.5) * 0.06], fins = 5 + Math.floor(r() * 3);
   // ---- ствол ----
@@ -165,7 +211,7 @@ function giantTree(r, H, r0) {
   for (let k = 0; k < fins; k++) {
     const th = (2 * Math.PI * k - phase) / fins + (r() - 0.5) * 0.2;
     const dir = new THREE.Vector3(Math.cos(th), 0, Math.sin(th));
-    const len = r0 * (3.2 + r() * 2.2), h0 = 1.1 + r() * 0.8;
+    const len = r0 * (3.2 + r() * 2.2), h0 = (1.1 + r() * 0.8) * Math.min(1, r0 * 1.2);
     const pts = [];
     for (let s = 0; s <= 6; s++) {
       const u = s / 6;
@@ -191,14 +237,14 @@ function giantTree(r, H, r0) {
     const rb = r0 * 0.34 * (1 - t * 0.5);
     parts.push(tube(pts, (u) => rb * (1 - u * 0.78) + 0.04, 8, 12));
     for (const [u, s] of [[0.55, 0.75], [0.8, 1.0], [1.0, 1.1]]) {
-      const p = pts[Math.round(u * 5)].clone().add(new THREE.Vector3(0, 1.2, 0));
-      clusters.push({ p, s: (3.4 + r() * 1.6) * s * (0.8 + H / 60) });
+      const p = pts[Math.round(u * 5)].clone().add(new THREE.Vector3(0, 1.2 * cs, 0));
+      clusters.push({ p, s: (3.4 + r() * 1.6) * s * (0.8 + H / 60) * cs });
       canopy = Math.max(canopy, out.clone().multiplyScalar(u * L).length());
     }
   }
   const top = spine(1);
   for (let k = 0; k < 4; k++) {
-    clusters.push({ p: top.clone().add(new THREE.Vector3((r() - 0.5) * 6, -1.5 + r() * 3, (r() - 0.5) * 6)), s: 4.2 + r() * 1.6 });
+    clusters.push({ p: top.clone().add(new THREE.Vector3((r() - 0.5) * 6 * cs, (-1.5 + r() * 3) * cs, (r() - 0.5) * 6 * cs)), s: (4.2 + r() * 1.6) * cs });
   }
   const geo = mergeGeometries(parts.map((g) => g.index ? g : g), false);
   return { geo, clusters, collide: r0 * 1.85, rootColliders, canopy: canopy + 5, r0 };
@@ -457,28 +503,49 @@ function godRays(trees, sunDir, rnd, clearQ, time) {
         vV = normalize( cameraPosition - w.xyz ); vD = distance( cameraPosition, w.xyz ); gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: `uniform float uTime; varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying float vD;
       void main(){
-        float across = 1.0 - pow( abs( vUv.x * 2.0 - 1.0 ), 1.8 );
-        float along = smoothstep( 0.0, 0.3, vUv.y ) * ( 1.0 - smoothstep( 0.75, 1.0, vUv.y ) );
-        float face = smoothstep( 0.05, 0.6, abs( dot( vN, vV ) ) );
-        float flick = 0.8 + 0.2 * sin( uTime * 0.4 + vUv.x * 6.0 );
-        float a = across * along * face * flick * 0.22 * smoothstep( 3.0, 12.0, vD );
-        gl_FragColor = vec4( vec3( 1.0, 0.86, 0.58 ) * a, a );
+        float across = pow( 1.0 - abs( vUv.x * 2.0 - 1.0 ), 1.4 );
+        float along = smoothstep( 0.0, 0.35, vUv.y ) * ( 1.0 - smoothstep( 0.85, 1.0, vUv.y ) ) * ( 0.55 + 0.45 * vUv.y );
+        float face = smoothstep( 0.05, 0.55, abs( dot( vN, vV ) ) );
+        float flick = 0.75 + 0.25 * sin( uTime * 0.35 + vUv.x * 5.0 + vUv.y * 2.0 );
+        float a = across * along * face * flick * 0.48 * smoothstep( 3.0, 12.0, vD ) * ( 1.0 - smoothstep( 80.0, 130.0, vD ) );
+        gl_FragColor = vec4( vec3( 1.0, 0.85, 0.55 ) * a, a );
       }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
   });
-  const cand = trees.filter((t) => clearQ(t.x, t.z) < 2.2 && t.y === 0);
-  for (let k = 0; k < 14 && cand.length; k++) {
-    const t = cand[Math.floor(rnd() * cand.length)];
-    const a = rnd() * 6.28, d = t.canopy * (0.6 + rnd() * 0.5);
-    const bottom = new THREE.Vector3(t.x + Math.cos(a) * d, 0, t.z + Math.sin(a) * d);
-    const top = bottom.clone().addScaledVector(sunDir, 32 / sunDir.y);   // от земли к солнцу — до высоты крон
-    const axis = bottom.clone().sub(top), w = 1.2 + rnd() * 2.2;
-    for (let j = 0; j < 3; j++) {
-      const ang = (j / 3) * Math.PI;
+  // тёплое пятно света на земле, куда падает луч
+  const pool = new THREE.ShaderMaterial({
+    uniforms: { uTime: time },
+    vertexShader: `varying vec2 vUv; varying float vD; void main(){ vUv = uv; vec4 w = modelMatrix * vec4( position, 1.0 );
+      vD = distance( cameraPosition, w.xyz ); gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `uniform float uTime; varying vec2 vUv; varying float vD;
+      void main(){ vec2 d = vUv * 2.0 - 1.0; float r = dot( d, d );
+        float a = exp( -r * 3.2 ) * 0.5 * ( 1.0 - smoothstep( 80.0, 130.0, vD ) ) * ( 0.85 + 0.15 * sin( uTime * 0.5 + vUv.x * 4.0 ) );
+        gl_FragColor = vec4( vec3( 1.0, 0.86, 0.6 ) * a, a ); }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2,
+  });
+  const flat = new THREE.Vector3(sunDir.x, 0, sunDir.z).normalize();
+  const ground = trees.filter((t) => t.y === 0);
+  const near = ground.filter((t) => clearQ(t.x, t.z) < 2.0), deep = ground.filter((t) => clearQ(t.x, t.z) >= 2.0 && clearQ(t.x, t.z) < 6);
+  const spots = [];
+  for (const [list, n] of [[near, 18], [deep, 30]]) {
+    for (let k = 0; k < n && list.length; k++) {
+      const t = list[Math.floor(rnd() * list.length)];
+      const a = rnd() * 6.28, d = t.canopy * (0.5 + rnd() * 0.6);
+      const x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d;
+      if (clearQ(x, z) < 1.05 || spots.some(([sx, sz]) => Math.hypot(sx - x, sz - z) < 7)) continue;
+      spots.push([x, z]);
+    }
+  }
+  for (const [x, z] of spots) {
+    const bottom = new THREE.Vector3(x, 0, z);
+    const top = bottom.clone().addScaledVector(sunDir, 34 / sunDir.y);   // от земли к солнцу — до высоты крон
+    const axis = bottom.clone().sub(top), w = 1.4 + rnd() * 2.4;
+    for (let j = 0; j < 4; j++) {
+      const ang = (j / 4) * Math.PI;
       const side = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang)).projectOnPlane(axis.clone().normalize()).normalize().multiplyScalar(w);
       const pos = [], uv = [];
       for (const [s, tt] of [[-1, 0], [1, 0], [-1, 1], [1, 1]]) {
-        const p = top.clone().addScaledVector(axis, tt).addScaledVector(side, s * (1 + 0.3 * tt));
+        const p = top.clone().addScaledVector(axis, tt).addScaledVector(side, s * (0.8 + 0.5 * tt));
         pos.push(p.x, p.y, p.z); uv.push((s + 1) / 2, tt);
       }
       const g = new THREE.BufferGeometry();
@@ -488,6 +555,11 @@ function godRays(trees, sunDir, rnd, clearQ, time) {
       const m = new THREE.Mesh(g, mat); m.renderOrder = 4;
       group.add(m);
     }
+    const pg = new THREE.PlaneGeometry(w * 2.6, w * 2.6 * 1.6).rotateX(-Math.PI / 2);
+    pg.rotateY(Math.atan2(flat.x, flat.z));
+    const pm = new THREE.Mesh(pg, pool);
+    pm.position.set(x, 0.04, z); pm.renderOrder = 3;
+    group.add(pm);
   }
   group.name = 'GodRays';
   return group;

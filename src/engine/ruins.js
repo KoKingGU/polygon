@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makePolygon } from '../core/collision.js';
 import { CONFIG } from '../config.js';
+import { buildSmallTrees } from './forest.js';
 
 const DIR = 'assets/textures/ruins/';
 
@@ -31,7 +32,7 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
     ['disc', 'disc_color.jpg'], ['discN', 'disc_normal.jpg', false],
     ...[0, 1, 2].flatMap((i) => [[`stele${i}`, `stele${i}_color.jpg`], [`stele${i}N`, `stele${i}_normal.jpg`, false]]),
     ['grass', 'grass_color.jpg'], ['grassN', 'grass_normal.jpg', false], ['dirt', 'dirt_color.jpg'],
-    ['blades', 'blades.png'], ['birch', 'birch_color.jpg', true], ['birchN', 'birch_normal.jpg', false],
+    ['blades', 'blades.png'],
     ['fire', 'fire.png'], ['smoke', 'smoke.png', false], // дым — без пересчёта цвета, иначе темнеет
   ].map(async ([k, f, srgb, rep]) => [k, await tex(f, srgb ?? true, rep)])));
 
@@ -170,22 +171,14 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
     rock(addBoulder(group, stoneMat, N, rnd, bx, bz, s));
   }
 
-  // ---------- красные деревья, кусты ----------
-  const trunks = [], crowns = [];
-  for (const [tx, tz, th] of z.trees ?? []) {
-    const t = flameTree(th ?? 8, rnd, N);
-    t.trunk.translate(tx, 0, tz); t.crown.translate(tx, 0, tz);
-    trunks.push(t.trunk); crowns.push(t.crown);
-    solid(bodyPoints(t.trunk));
-  }
+  // ---------- красные деревья (в стиле леса), кусты ----------
+  const crowns = [];
+  const st = await buildSmallTrees((z.trees ?? []).map(([x, zz, h]) => ({ x, z: zz, h: (h ?? 8) * 1.15, red: true })), bust, renderer, z.sunDirection);
+  group.add(st.group); boxes.push(...st.boxes); updaters.push(st.update);
   for (const [bx, bz, s] of z.bushes ?? []) {
     const b = blob(N, rnd, 3, 0.35); b.scale(s, s * 0.8, s); b.translate(bx, s * 0.55, bz);
     paintFoliage(b, rnd() < 0.5 ? 'orange' : 'red');
     crowns.push(b);
-  }
-  if (trunks.length) {
-    const m = new THREE.Mesh(mergeGeometries(trunks, false), new THREE.MeshStandardMaterial({ map: T.birch, normalMap: T.birchN, roughness: 0.85 }));
-    m.castShadow = m.receiveShadow = true; group.add(m);
   }
   if (crowns.length) {
     const m = new THREE.Mesh(mergeGeometries(crowns, false), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
@@ -222,7 +215,7 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
     updaters.push(fire.update);
   }
 
-  return { boxes, walk, update: (dt) => { for (const u of updaters) u(dt); } };
+  return { boxes, walk, update: (dt, ctx) => { for (const u of updaters) u(dt, ctx); } };
 }
 
 // ================= земля =================
@@ -357,36 +350,6 @@ function boxUV(g) {
 
 // ================= красное дерево =================
 
-/** Белый изогнутый ствол и крона-«пламя»: шары вдоль S-образной кривой, вверху — язычок. */
-function flameTree(H, rnd, N) {
-  const lean = rnd() * Math.PI * 2, bend = 0.4 + rnd() * 0.5;
-  const tc = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -0.3, 0), new THREE.Vector3(Math.cos(lean) * 0.25, H * 0.15, Math.sin(lean) * 0.25),
-    new THREE.Vector3(-Math.cos(lean) * 0.2 * bend, H * 0.3, -Math.sin(lean) * 0.2 * bend), new THREE.Vector3(0, H * 0.42, 0),
-  ]);
-  const trunk = tube(tc, (t) => 0.28 * (1 - t * 0.55) * (1 + 0.6 * Math.exp(-t * 12)), 32, 10, H * 0.4 / 1.5);
-  // Крона-«пламя»: закрученный столб из «языков» — вытянутых изогнутых капель, которые
-  // поднимаются по спирали и сужаются кверху (как мазки на концепте).
-  const crown = [];
-  const sw = rnd() * Math.PI * 2, n = 16;
-  const axis = (t) => { const off = Math.sin(t * Math.PI * 1.5 + sw) * H * 0.1 * (0.2 + t); return [Math.cos(lean) * off, H * 0.45 + t * H * 0.55, Math.sin(lean) * off]; };
-  for (let k = 0; k < n; k++) {
-    const t = k / (n - 1);
-    const R = H * 0.15 * Math.pow(1 - t, 0.7) + H * 0.025;                   // ширина столба на этой высоте
-    const ang = t * Math.PI * 5 + sw + rnd() * 0.8;                          // спираль
-    const [ax, ay, az] = axis(t);
-    const tongue = flameTongue(N, rnd, R * (0.5 + rnd() * 0.25), R * (2.2 + rnd() * 1.2), ang);
-    tongue.translate(ax + Math.cos(ang) * R * 0.45, ay - R * 0.4, az + Math.sin(ang) * R * 0.45);
-    crown.push(tongue);
-  }
-  const core = blob(N, rnd, 2, 0.3); // плотная середина, чтобы не просвечивало
-  const [c0x, c0y, c0z] = axis(0.2); core.scale(H * 0.12, H * 0.2, H * 0.12); core.translate(c0x, c0y, c0z);
-  crown.push(core);
-  const g = mergeGeometries(crown, false);
-  paintFoliage(g, 'red', H * 0.42, H * 1.1);
-  return { trunk, crown: g };
-}
-
 /** Цвет листвы: тёмная внизу и в глубине, яркая сверху и на освещённых боках. */
 function paintFoliage(g, kind, y0, y1) {
   const P = g.attributes.position, Nn = g.attributes.normal, c = [];
@@ -405,43 +368,6 @@ function paintFoliage(g, kind, y0, y1) {
     c.push(col.r, col.g, col.b);
   }
   g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
-}
-
-/** «Язык пламени»: вытянутая капля, загнутая кончиком вверх и по кругу (ang). */
-function flameTongue(N, rnd, r, len, ang) {
-  const g = blob(N, rnd, 2, 0.18);
-  const P = g.attributes.position, bend = 0.5 + rnd() * 0.4;
-  for (let i = 0; i < P.count; i++) {
-    let x = P.getX(i), y = P.getY(i), z = P.getZ(i);
-    const t = Math.min(1, Math.max(0, (y + 1.3) / 2.6)); // 0 — низ, 1 — кончик (шар после шума чуть больше 1)
-    const k = Math.pow(1 - t, 0.6) * 0.9 + 0.1;  // сужение к кончику
-    x *= r * k; z *= r * k; y = t * len;
-    x += Math.sin(t * Math.PI * 0.9) * len * 0.12 + t * t * len * bend * 0.35; // изгиб наружу и вверх
-    P.setXYZ(i, x, y, z);
-  }
-  g.rotateY(-ang);
-  g.computeVertexNormals();
-  return g;
-}
-
-function tube(curve, radius, segs, radial, vRepeat) {
-  const frames = curve.computeFrenetFrames(segs, false), pos = [], uv = [], idx = [];
-  const P = new THREE.Vector3(), d = new THREE.Vector3();
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs; curve.getPointAt(t, P);
-    for (let j = 0; j <= radial; j++) {
-      const a = (j / radial) * Math.PI * 2, r = radius(t);
-      d.copy(frames.normals[i]).multiplyScalar(Math.cos(a)).addScaledVector(frames.binormals[i], Math.sin(a));
-      pos.push(P.x + d.x * r, P.y + d.y * r, P.z + d.z * r); uv.push(j / radial, t * vRepeat);
-    }
-  }
-  for (let i = 0; i < segs; i++) for (let j = 0; j < radial; j++) {
-    const a = i * (radial + 1) + j, b = a + radial + 1; idx.push(a, b, a + 1, b, b + 1, a + 1);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx); g.computeVertexNormals();
-  return g;
 }
 
 // ================= трава =================
