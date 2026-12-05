@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polygon</title>
+<link rel="icon" href="data:,">
+<script>
+  // Версия подставляется при публикации (.github/scripts/stamp_version.py). Локально — «dev».
+  window.GAME_VERSION = 'release-29 (260f5ba)';
+  // GitHub Pages разрешает браузеру ~10 минут держать старую страницу: если на сервере
+  // версия новее — перезагружаемся с ?v=<новая> (такого адреса в кэше нет).
+  (function () {
+    var v = window.GAME_VERSION;
+    if (v.indexOf('__') === 0) return;
+    fetch('version.txt?t=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.text() : ''; })
+      .then(function (t) {
+        t = (t || '').trim();
+        if (!t || t === v) return;
+        var u = new URL(location.href);
+        if (u.searchParams.get('v') === t) return;
+        u.searchParams.set('v', t);
+        location.replace(u.toString());
+      }).catch(function () {});
+  })();
+</script>
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three/three.module.min.js?v=release-29%20%28260f5ba%29",
+  "three/addons/": "./vendor/three/addons/"
+} }
+</script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #c3d0dd; }
+  canvas { display: block; }
+  .hud { position: fixed; left: 12px; color: rgba(255,255,255,.9); font: 13px/1.3 system-ui, sans-serif;
+         background: rgba(20,28,40,.45); padding: 3px 8px; border-radius: 6px;
+         pointer-events: none; user-select: none; }
+  #hint { top: 10px; }
+  #fps { top: 36px; }
+  #version { bottom: 8px; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #cfd8e6;
+             font: 18px system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<div id="loading">Загрузка…</div>
+<div class="hud" id="hint">Клик — захватить мышь (Esc — отпустить) · WASD — бег · Shift — спринт · C — присесть/встать · пробел — кувырок · ЛКМ — удар (комбо) · K — смерть · колесо — ближе/дальше · F3 — FPS</div>
+<div class="hud" id="fps" hidden></div>
+<div class="hud" id="version"></div>
+<script type="module" src="src/main.js?v=release-29%20%28260f5ba%29"></script>
+</body>
+</html>
