@@ -112,13 +112,22 @@ _EXPORT_MATS = {}
 
 
 def export_material(src, kind='baked'):
-    key = (src.name if src else 'None', kind)
+    """Цвет уже в вершинах, поэтому материалы с одинаковыми свойствами (шероховатость, металл, свечение)
+    сливаются в один — у набора остаётся 1 примитив = 1 вызов отрисовки на уровень LOD."""
+    if kind == 'baked':
+        rough, metal = surface_of(src); em = emission_of(src) if src else None
+        key = ('baked', round(rough, 1), round(metal, 1),
+               tuple(round(x, 2) for x in em[0]) + (round(min(em[1], 12.0), 1),) if em else None)
+        name = 'M_Baked_R%02d' % round(rough * 10) + ('_Metal' if metal > 0.5 else '') + (('_Glow_' + src.name[2:]) if em else '')
+    else:
+        key = (src.name if src else 'None', kind); name = f'{src.name if src else "Default"}_{kind}'
     if key in _EXPORT_MATS: return _EXPORT_MATS[key]
-    m = bpy.data.materials.new(f'{src.name if src else "Default"}' + ('' if kind == 'baked' else '_' + kind))
+    m = bpy.data.materials.new(name)
     m.use_nodes = True; nt = m.node_tree; nt.nodes.clear()
     out = nt.nodes.new('ShaderNodeOutputMaterial'); bs = nt.nodes.new('ShaderNodeBsdfPrincipled')
     nt.links.new(bs.outputs[0], out.inputs[0])
     rough, metal = surface_of(src)
+    if kind == 'baked': rough, metal = round(rough, 1), (1.0 if metal > 0.5 else 0.0)
     bs.inputs['Roughness'].default_value = rough; bs.inputs['Metallic'].default_value = metal
     if kind == 'baked':
         ca = nt.nodes.new('ShaderNodeVertexColor'); ca.layer_name = 'BakedCol'
@@ -155,6 +164,19 @@ def swap_materials(obs, kind_fn):
         seen.add(me.name)
         for i, m in enumerate(me.materials):
             me.materials[i] = export_material(m, kind_fn(ob, m))
+        # слоты с одинаковым материалом — в один (иначе экспорт оставит лишние примитивы)
+        first = {}
+        remap = []
+        for i, m in enumerate(me.materials):
+            first.setdefault(m.name, i); remap.append(first[m.name])
+        if len(first) < len(me.materials):
+            mi = np.zeros(len(me.polygons), np.int32); me.polygons.foreach_get('material_index', mi)
+            mi = np.array(remap, np.int32)[mi]
+            keep = sorted(set(first.values())); new_idx = {o: k for k, o in enumerate(keep)}
+            me.polygons.foreach_set('material_index', np.array([new_idx[x] for x in mi], np.int32))
+            mats = [me.materials[i] for i in keep]
+            me.materials.clear()
+            for m in mats: me.materials.append(m)
 
 
 def gltf(path, obs, materials=True, extras=True):
@@ -298,6 +320,7 @@ def export_instances(out):
 def export_collision(out):
     obs = [o for o in bpy.data.collections['70_Collision'].all_objects if o.type == 'MESH']
     for o in obs:
+        if o.name.endswith('_Walk_COL'): o['walkable'] = True
         if o.get('walkable') is None:
             src = bpy.data.objects.get(o.name[:-4]) if o.name.endswith('_COL') else None
             if src is not None and src.get('walkable'): o['walkable'] = True

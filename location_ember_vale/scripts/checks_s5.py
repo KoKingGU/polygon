@@ -91,25 +91,29 @@ def main():
     co, _, _, cells = LD.terrain_arrays()
     Hh = co[:, :, 2]
     n_cells = int(LD.TILE / LD.STEP)
-    worst = 0.0
+    skirts = {}
+    for o in bpy.data.collections['00_Terrain_Tiles'].objects:
+        ti, tj = o['tile']; skirts[(ti, tj, int(o['lod']))] = float(o['skirt'])
+    worst, worst_at = 0.0, None
     for ti in range(10):
         for tj in range(10):
             for edge in ('E', 'N'):
                 if edge == 'E' and tj == 9 or edge == 'N' and ti == 9: continue
+                nb = (ti, tj + 1) if edge == 'E' else (ti + 1, tj)
                 if edge == 'E': prof = Hh[ti * n_cells: (ti + 1) * n_cells + 1, (tj + 1) * n_cells]
                 else: prof = Hh[(ti + 1) * n_cells, tj * n_cells: (tj + 1) * n_cells + 1]
-                lv = {}
-                for li, s in enumerate(LD.LODS):
-                    idx = np.arange(0, len(prof), s); lv[li] = np.interp(np.arange(len(prof)), idx, prof[idx])
                 for la in range(3):
-                    for lb in range(la + 1, 3):
-                        d = lv[la] - lv[lb]           # >0 — край мелкого LOD выше: щель закрывает юбка мелкого
-                        need_a = np.max(np.clip(d, 0, None)) / LD.SKIRT[la]
-                        need_b = np.max(np.clip(-d, 0, None)) / LD.SKIRT[lb]
-                        worst = max(worst, need_a, need_b)
+                    for lb in (la - 1, la, la + 1):           # соседи отличаются не больше чем на уровень
+                        if not 0 <= lb < 3 or (ti, tj, la) not in skirts or (nb[0], nb[1], lb) not in skirts: continue
+                        d = LD.lod_profile(prof, LD.LODS[la]) - LD.lod_profile(prof, LD.LODS[lb])
+                        r = max(np.max(np.clip(d, 0, None)) / skirts[(ti, tj, la)],
+                                np.max(np.clip(-d, 0, None)) / skirts[(nb[0], nb[1], lb)])
+                        if r > worst: worst, worst_at = r, (ti, tj, edge, la, lb)
+    sk = np.array(list(skirts.values()))
     W('\n## 3. Рельеф: тайлы, швы, текстура')
-    W(f'- тайлов 10×10 по 100 м; LOD0 шаг 2 м (только в игровой зоне + 60 м), LOD1 4 м, LOD2 10 м; юбки {LD.SKIRT} м')
-    W(f'- {ok(worst <= 1.0)} перепад между краями соседних тайлов разного LOD ≤ глубины юбки: худший случай {worst * 100:.0f}% глубины')
+    W(f'- тайлов 10×10 по 100 м; LOD0 шаг 2 м (только в игровой зоне + 60 м), LOD1 4 м, LOD2 10 м')
+    W(f'- юбки по краям тайлов: подобраны по перепаду с соседним уровнем LOD, {sk.min():.1f}–{sk.max():.1f} м (медиана {np.median(sk):.1f} м)')
+    W(f'- {ok(worst <= 1.0)} перепад между краями соседних тайлов разного LOD ≤ глубины юбки: худший случай {worst * 100:.0f}% глубины юбки')
     if worst > 1: issues.append(f'юбки малы: {worst:.2f}')
     gx, gy = np.gradient(Hh, LD.STEP)
     slope = np.hypot(gx, gy)

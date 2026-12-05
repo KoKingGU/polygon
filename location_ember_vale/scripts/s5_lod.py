@@ -19,7 +19,7 @@ STEP = 2.0
 N = 501
 X0 = -500.0
 LODS = (1, 2, 5)                 # шаг прореживания сетки: 2 м, 4 м, 10 м
-SKIRT = (1.5, 4.0, 10.0)         # глубина юбки, м
+SKIRT = (1.5, 4.0, 10.0)         # минимальная глубина юбки, м (на крутых краях — больше, см. skirt_depth)
 LOD0_REACH = L.PLAY_HALF + 60    # дальше LOD0 не нужен
 
 # категория набора → (LOD1 ratio, LOD2 ratio) или None (без LOD)
@@ -108,8 +108,32 @@ def tile_mesh(name, co, col, mask, cells, ti, tj, s, skirt):
     return me, len(faces)
 
 
+def edge_profiles(Hh, ti, tj):
+    """Высоты по 4 краям тайла (полная сетка) — общие с соседями."""
+    n = int(TILE / STEP); r0, c0 = ti * n, tj * n
+    return [Hh[r0, c0:c0 + n + 1], Hh[r0 + n, c0:c0 + n + 1], Hh[r0:r0 + n + 1, c0], Hh[r0:r0 + n + 1, c0 + n]]
+
+
+def lod_profile(prof, s):
+    idx = np.arange(0, len(prof), s)
+    return np.interp(np.arange(len(prof)), idx, prof[idx])
+
+
+def skirt_depth(Hh, ti, tj, li):
+    """Юбка тайла на уровне li: перекрывает перепад с соседом на соседнем уровне LOD (li±1) с запасом.
+    Соседние тайлы не расходятся больше чем на один уровень: при тайле 100 м и порогах 180/420 м скачок 0→2 невозможен."""
+    need = 0.0
+    for prof in edge_profiles(Hh, ti, tj):
+        me = lod_profile(prof, LODS[li])
+        for lj in (li - 1, li + 1):
+            if 0 <= lj < len(LODS):
+                need = max(need, float(np.max(np.abs(me - lod_profile(prof, LODS[lj])))))
+    return round(max(SKIRT[li], need * 1.2 + 0.5), 2)
+
+
 def terrain_tiles():
     co, col, mask, cells = terrain_arrays()
+    Hh = co[:, :, 2]
     C = coll('00_Terrain_Tiles')
     for ob in list(C.objects): bpy.data.objects.remove(ob)
     nt = int(1000 / TILE)
@@ -119,12 +143,13 @@ def terrain_tiles():
             x0, y0 = X0 + tj * TILE, X0 + ti * TILE
             near = max(abs(x0 + TILE / 2) - TILE / 2, abs(y0 + TILE / 2) - TILE / 2) < LOD0_REACH
             entry = {'i': ti, 'j': tj, 'x0': x0, 'y0': y0, 'lods': []}
-            for li, (s, sk) in enumerate(zip(LODS, SKIRT)):
+            for li, s in enumerate(LODS):
                 if li == 0 and not near: continue
+                sk = skirt_depth(Hh, ti, tj, li)
                 nm = f'Terrain_T{ti:02d}_{tj:02d}_LOD{li}'
                 me, nf = tile_mesh(nm, co, col, mask, cells, ti, tj, s, sk)
                 ob = bpy.data.objects.new(nm, me); C.objects.link(ob)
-                ob['lod'] = li; ob['tile'] = (ti, tj)
+                ob['lod'] = li; ob['tile'] = (ti, tj); ob['skirt'] = sk
                 stats[li] += nf * 2; entry['lods'].append(li)
             tiles.append(entry)
     print('terrain tiles: %d, triangles LOD0 %d, LOD1 %d, LOD2 %d' % (len(tiles), stats[0], stats[1], stats[2]))
