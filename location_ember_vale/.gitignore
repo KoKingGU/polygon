@@ -1,2 +1,3 @@
+# промежуточная текстура (уже внутри ember_vale_terrain.glb); пересоздаётся build_stage5.py
+export/textures/
 *.blend1
-__pycache__/
