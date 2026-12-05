@@ -5,8 +5,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { steleGeometry } from './ruins.js';
 
-const DIR = 'assets/cave/', TEX = 'assets/textures/cave/';
+const DIR = 'assets/cave/', TEX = 'assets/textures/cave/', RUINS = 'assets/textures/ruins/';
 
 /**
  * @returns { boxes, ground(x, z) → высота пола | null, cameraClip(x, y, z) → в воздухе ли точка,
@@ -14,19 +15,21 @@ const DIR = 'assets/cave/', TEX = 'assets/textures/cave/';
  */
 export async function buildCave(scene, z, bust, renderer) {
   const loader = new THREE.TextureLoader();
-  const tex = async (name, srgb) => {
-    const t = await loader.loadAsync(bust(TEX + name));
+  const tex = async (name, srgb, dir = TEX) => {
+    const t = await loader.loadAsync(bust(dir + name));
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = renderer.capabilities.getMaxAnisotropy();
     return t;
   };
-  const [L, gridBuf, gltf, rock, rockN, flo, floN, waterN] = await Promise.all([
+  const [L, gridBuf, gltf, rock, rockN, flo, floN, waterN, flag, flagN, stone, stoneN, ...steles] = await Promise.all([
     fetch(bust(DIR + 'cave.json')).then((r) => r.json()),
     fetch(bust(DIR + 'grid.bin')).then((r) => r.arrayBuffer()),
     new GLTFLoader().loadAsync(bust(DIR + 'cave.glb')),
     tex('rock_color.jpg', true), tex('rock_normal.jpg', false), tex('floor_color.jpg', true), tex('floor_normal.jpg', false),
-    tex('water_normal.jpg', false),
+    tex('water_normal.jpg', false), tex('flag_color.jpg', true), tex('flag_normal.jpg', false),
+    tex('stone_color.jpg', true, RUINS), tex('stone_normal.jpg', false, RUINS),
+    ...[0, 1, 2].flatMap((i) => [tex(`stele${i}_color.jpg`, true, RUINS), tex(`stele${i}_normal.jpg`, false, RUINS)]),
   ]);
   const grid = makeGrid(L.grid, gridBuf);
   const group = new THREE.Group();
@@ -37,7 +40,12 @@ export async function buildCave(scene, z, bust, renderer) {
 
   // ---------- камень ----------
   const hemiComp = { value: 1 };
-  const rockMat = rockMaterial({ rock, rockN, flo, floN }, hemiComp);
+  const rockMat = rockMaterial({ side: rock, sideN: rockN, top: flo, topN: floN, rs: 0.3, ts: 0.42, flag, flagN, hall: L.hall }, hemiComp);
+  // камень храма (тёсаный) и резные лица с иероглифами — как у колонн у руин
+  const stoneMat = rockMaterial({ side: stone, sideN: stoneN, top: stone, topN: stoneN, rs: 0.33, ts: 0.33 }, hemiComp);
+  const glyphMats = [0, 1, 2].map((i) => caveLit(new THREE.MeshStandardMaterial({
+    map: steles[i * 2], normalMap: steles[i * 2 + 1], normalScale: new THREE.Vector2(1.5, 1.5), roughness: 0.88,
+  }), hemiComp, `glyph${i}`));
   gltf.scene.traverse((o) => {
     if (!o.isMesh) return;
     o.material = rockMat; o.castShadow = o.receiveShadow = true;
@@ -45,6 +53,8 @@ export async function buildCave(scene, z, bust, renderer) {
   group.add(gltf.scene);
   group.add(stairsMesh(L, rockMat, grid));
   group.add(stalactitesMesh(L, rockMat, grid));
+  group.add(templeParts(L, stoneMat, glyphMats, grid));
+  group.add(basinRim(L, stoneMat, grid));
 
   // ---------- вода ----------
   const waterEnv = darkEnvironment(renderer, L.sun);
@@ -138,35 +148,69 @@ function makeGrid(g, buf) {
 // ================= материал камня =================
 
 /**
- * Камень без развёртки (трипланарно): стены — слоистый камень, горизонтальные места — пол из осадка.
- * Цвет вершин: R — затенение в углах, G — влажность (темнее и глянцевее), B — сколько неба видно
- * (столько рассеянного света и получаем), A — оттенок.
+ * Свет в пещере для любого материала: цвет вершин R — затенение в углах, B — сколько неба видно
+ * (столько рассеянного света и получаем; uHemiComp снимает общее затемнение, когда герой внутри).
+ */
+function patchCaveLight(sh, hemiComp) {
+  sh.uniforms.uHemiComp = hemiComp;
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute vec4 color;\nvarying vec4 vCave;')
+    .replace('#include <project_vertex>', '#include <project_vertex>\nvCave = color;');
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform float uHemiComp; varying vec4 vCave;')
+    .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(
+      'irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );',
+      'irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal ) * max( vCave.b, 0.07 ) * uHemiComp;'))
+    .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+      reflectedLight.indirectDiffuse *= vCave.r; reflectedLight.indirectSpecular *= vCave.r;`);
+}
+
+function caveLit(mat, hemiComp, key) {
+  mat.onBeforeCompile = (sh) => patchCaveLight(sh, hemiComp);
+  mat.customProgramCacheKey = () => 'cave-lit-' + key;
+  return mat;
+}
+
+/**
+ * Камень без развёртки (трипланарно): стены — side, горизонтальные места — top. В зале храма (hall)
+ * вместо осадка — каменные плиты (flag), местами под пылью. Цвет вершин: G — влажность
+ * (темнее и глянцевее), A — оттенок; R и B — см. patchCaveLight.
  */
 function rockMaterial(T, hemiComp) {
   const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, metalness: 0 });
+  const hall = T.hall;
   mat.onBeforeCompile = (sh) => {
+    patchCaveLight(sh, hemiComp);
     Object.assign(sh.uniforms, {
-      uRock: { value: T.rock }, uRockN: { value: T.rockN }, uFloor: { value: T.flo }, uFloorN: { value: T.floN },
-      uHemiComp: hemiComp,
+      uRock: { value: T.side }, uRockN: { value: T.sideN }, uFloor: { value: T.top }, uFloorN: { value: T.topN },
+      uFlag: { value: T.flag ?? T.top }, uFlagN: { value: T.flagN ?? T.topN },
+      uHall: { value: hall ? new THREE.Vector4(hall.c[0], hall.c[1], hall.r[0], hall.r[1]) : new THREE.Vector4(0, 0, 0.001, 0.001) },
+      uHallY: { value: hall ? hall.floor + 0.9 : -999 },
     });
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 color;\nvarying vec3 vWPos; varying vec3 vWNrm; varying vec4 vCave;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNrm;')
       .replace('#include <project_vertex>', `#include <project_vertex>
         vWPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
-        vWNrm = normalize( mat3( modelMatrix ) * objectNormal );
-        vCave = color;`);
+        vWNrm = normalize( mat3( modelMatrix ) * objectNormal );`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform sampler2D uRock, uRockN, uFloor, uFloorN; uniform float uHemiComp;
-        varying vec3 vWPos; varying vec3 vWNrm; varying vec4 vCave;
-        const float RS = 0.3; const float FS = 0.42;`)
+        uniform sampler2D uRock, uRockN, uFloor, uFloorN, uFlag, uFlagN; uniform vec4 uHall; uniform float uHallY;
+        varying vec3 vWPos; varying vec3 vWNrm;
+        const float RS = ${T.rs.toFixed(3)}; const float FS = ${T.ts.toFixed(3)}; const float GS = 0.208;
+        float ch2( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+        float cvn( vec2 p ) { vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
+          return mix( mix( ch2( i ), ch2( i + vec2( 1, 0 ) ), f.x ), mix( ch2( i + vec2( 0, 1 ) ), ch2( i + vec2( 1, 1 ) ), f.x ), f.y ); }`)
       .replace('#include <map_fragment>', `
         vec3 cwn = normalize( vWNrm );
         vec3 bw = pow( abs( cwn ), vec3( 4.0 ) ); bw /= ( bw.x + bw.y + bw.z );
         float topW = smoothstep( 0.5, 0.85, cwn.y );
+        vec2 hq = ( vWPos.xz - uHall.xy ) / uHall.zw;
+        float flagW = topW * ( 1.0 - smoothstep( 0.86, 0.98, dot( hq, hq ) ) ) * ( 1.0 - step( uHallY, vWPos.y ) )
+          * smoothstep( 0.28, 0.5, cvn( vWPos.xz * 0.32 ) * 0.7 + cvn( vWPos.xz * 1.1 ) * 0.3 );
         vec3 cX = texture2D( uRock, vWPos.zy * RS ).rgb;
         vec3 cZ = texture2D( uRock, vWPos.xy * RS ).rgb;
-        vec3 cY = mix( texture2D( uRock, vWPos.xz * RS ).rgb, texture2D( uFloor, vWPos.xz * FS ).rgb, topW );
+        vec3 cTop = mix( texture2D( uFloor, vWPos.xz * FS ).rgb, texture2D( uFlag, vWPos.xz * GS ).rgb, flagW );
+        vec3 cY = mix( texture2D( uRock, vWPos.xz * RS ).rgb, cTop, topW );
         vec3 cc = cX * bw.x + cY * bw.y + cZ * bw.z;
         float wet = vCave.g;
         cc *= mix( 0.84, 1.16, vCave.a ) * mix( 1.0, 0.5, wet );
@@ -176,19 +220,15 @@ function rockMaterial(T, hemiComp) {
       .replace('#include <normal_fragment_maps>', `
         vec3 tX = texture2D( uRockN, vWPos.zy * RS ).xyz * 2.0 - 1.0;
         vec3 tZ = texture2D( uRockN, vWPos.xy * RS ).xyz * 2.0 - 1.0;
-        vec3 tY = mix( texture2D( uRockN, vWPos.xz * RS ).xyz, texture2D( uFloorN, vWPos.xz * FS ).xyz, topW ) * 2.0 - 1.0;
+        vec3 tTop = mix( texture2D( uFloorN, vWPos.xz * FS ).xyz, texture2D( uFlagN, vWPos.xz * GS ).xyz, flagW );
+        vec3 tY = mix( texture2D( uRockN, vWPos.xz * RS ).xyz, tTop, topW ) * 2.0 - 1.0;
         tX = vec3( tX.xy + cwn.zy, abs( tX.z ) * cwn.x );
         tY = vec3( tY.xy + cwn.xz, abs( tY.z ) * cwn.y );
         tZ = vec3( tZ.xy + cwn.xy, abs( tZ.z ) * cwn.z );
         vec3 nW = normalize( tX.zyx * bw.x + tY.xzy * bw.y + tZ.xyz * bw.z );
-        normal = normalize( ( viewMatrix * vec4( nW, 0.0 ) ).xyz );`)
-      .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(
-        'irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );',
-        'irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal ) * max( vCave.b, 0.07 ) * uHemiComp;'))
-      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
-        reflectedLight.indirectDiffuse *= vCave.r; reflectedLight.indirectSpecular *= vCave.r;`);
+        normal = normalize( ( viewMatrix * vec4( nW, 0.0 ) ).xyz );`);
   };
-  mat.customProgramCacheKey = () => 'cave-rock';
+  mat.customProgramCacheKey = () => 'cave-rock-' + T.rs + (hall ? '-hall' : '');
   return mat;
 }
 
@@ -230,6 +270,104 @@ function stairsMesh(L, mat, grid) {
   const mesh = new THREE.Mesh(mergeGeometries(parts.map(stripUv), false), mat);
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.name = 'CaveStairs';
+  return mesh;
+}
+
+// ================= храм =================
+
+/** Тёсаный блок со сколами по краям (вершины чуть сдвинуты шумом). */
+function chippedBox(w, h, d, rnd, seg = 3) {
+  const g = new THREE.BoxGeometry(w, h, d, seg, seg, seg);
+  const P = g.attributes.position, k = rnd() * 100;
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+    const edge = (Math.abs(x) > w / 2 - 1e-3) + (Math.abs(y) > h / 2 - 1e-3) + (Math.abs(z) > d / 2 - 1e-3);
+    if (edge < 2) continue;                                  // только рёбра и углы
+    const n = 0.5 + 0.5 * Math.sin(x * 7.1 + y * 5.3 + z * 6.7 + k);
+    const c = 0.05 + 0.07 * n;
+    P.setXYZ(i, x - Math.sign(x) * c * (Math.abs(x) > w / 2 - 1e-3), y - Math.sign(y) * c * (Math.abs(y) > h / 2 - 1e-3), z - Math.sign(z) * c * (Math.abs(z) > d / 2 - 1e-3));
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Ствол колонны: лица с иероглифами (панель повторяется по высоте), верх и низ — камень. Обломанный верх — рваный. */
+function shaftGeometry(w, h, broken, rnd) {
+  const g = new THREE.BoxGeometry(w, h, w, 2, Math.max(2, Math.round(h * 1.5)), 2);
+  const P = g.attributes.position, uv = g.attributes.uv, rep = h / (w / 0.375);
+  for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) * rep);
+  if (broken) {
+    for (let i = 0; i < P.count; i++) {
+      if (P.getY(i) < h / 2 - 1e-3) continue;
+      const x = P.getX(i), z = P.getZ(i);
+      P.setY(i, h / 2 - (0.15 + 0.6 * (0.5 + 0.5 * Math.sin(x * 4.3 + z * 3.1 + rnd() * 0.01 + 1.7))));
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function templeParts(L, stone, glyph, grid) {
+  const group = new THREE.Group();
+  group.name = 'Temple';
+  const rnd = seeded(13);
+  const put = (geo, mats, x, y, z, yaw = 0, rx = 0, rz = 0) => {
+    geo.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, yaw, rz, 'YXZ')), new THREE.Vector3(1, 1, 1)));
+    paintRock(geo, 0.92, 0.1, grid, 0.35 + rnd() * 0.35);
+    const m = new THREE.Mesh(geo, mats);
+    m.castShadow = m.receiveShadow = true;
+    group.add(m);
+  };
+  const faces = (v) => [glyph[v], glyph[v], stone, stone, glyph[v], glyph[v]]; // +x −x +y −y +z −z
+  for (const t of L.temple) {
+    if (t.t === 'pillar') {
+      const base = 0.55, cap = t.broken ? 0 : 0.5;
+      put(chippedBox(t.w + 0.36, base, t.w + 0.36, rnd), stone, t.x, t.y + base / 2 - 0.05, t.z, t.yaw);
+      const sh = t.h - base - cap;
+      if (sh > 0.3) put(shaftGeometry(t.w, sh, t.broken, rnd), faces(t.v), t.x, t.y + base + sh / 2 - 0.02, t.z, t.yaw);
+      if (cap) put(chippedBox(t.w + 0.42, cap, t.w + 0.42, rnd), stone, t.x, t.y + t.h - cap / 2, t.z, t.yaw);
+    } else if (t.t === 'drum') {      // кусок упавшей колонны — лежит
+      const g = shaftGeometry(t.w, t.len, true, rnd);
+      g.rotateZ(Math.PI / 2);
+      put(g, faces(t.v), t.x, t.y, t.z, t.yaw, t.roll ?? 0);
+    } else if (t.t === 'panel') {     // резная плита у стены
+      const g = steleGeometry(t.w, t.h, t.d, t.broken || null, rnd);
+      put(g, [glyph[t.v], stone], t.x, t.y, t.z, t.yaw, t.tilt ?? 0);
+    } else if (t.t === 'lintel') {
+      put(chippedBox(t.len, t.h, t.d, rnd, 4), stone, t.x, t.y, t.z, t.yaw, 0, t.rz ?? 0);
+    } else if (t.t === 'block') {
+      put(chippedBox(t.w, t.h, t.d, rnd), stone, t.x, t.y, t.z, t.yaw, 0, t.rz ?? 0);
+    } else if (t.t === 'spout') {     // жёлоб: дно и бортики, выходит из стены в сторону чаши (локальная +z)
+      const parts = [
+        [chippedBox(0.84, 0.2, t.len, rnd), 0, -0.22, t.len / 2],
+        [chippedBox(0.18, 0.42, t.len, rnd), -0.34, -0.03, t.len / 2],
+        [chippedBox(0.18, 0.42, t.len, rnd), 0.34, -0.03, t.len / 2],
+        [chippedBox(1.5, 1.1, 0.5, rnd), 0, 0.05, 0.05],
+      ];
+      for (const [g, x, y, z] of parts) { g.translate(x, y, z); put(g, stone, t.x, t.y, t.z, t.yaw); }
+    }
+  }
+  return group;
+}
+
+/** Край каменной чаши: блоки по кругу, в сторону хода — пролом (там вытекает ручей); часть блоков сдвинута. */
+function basinRim(L, stone, grid) {
+  const P = L.pool, rnd = seeded(21), parts = [];
+  const r0 = P.r, r1 = P.r + P.rim, H = P.rimH + (P.floor - P.bottom) + 0.06;
+  for (const [a0, a1, low] of P.blocks) {                // те же блоки, что в карте проходимости
+    const sh = new THREE.Shape(), n = 6;
+    for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * (i / n); const v = [Math.cos(a) * r0, -Math.sin(a) * r0]; i ? sh.lineTo(...v) : sh.moveTo(...v); }
+    for (let i = n; i >= 0; i--) { const a = a0 + (a1 - a0) * (i / n); sh.lineTo(Math.cos(a) * r1, -Math.sin(a) * r1); }
+    const g = new THREE.ExtrudeGeometry(sh, { depth: H - low, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 1 });
+    g.rotateX(-Math.PI / 2);
+    g.rotateY((rnd() - 0.5) * 0.03);
+    g.translate(P.c[0] + (rnd() - 0.5) * 0.05, P.bottom - 0.05 - rnd() * 0.04, P.c[1] + (rnd() - 0.5) * 0.05);
+    parts.push(stripUv(paintRock(g, 0.9, 0.55, grid, 0.4 + rnd() * 0.3)));
+  }
+  const mesh = new THREE.Mesh(mergeGeometries(parts, false), stone);
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.name = 'BasinRim';
   return mesh;
 }
 
@@ -346,7 +484,7 @@ function waterfall(L, time, renderer) {
   const v0 = 0.9, g = 9.8, tEnd = Math.sqrt((2 * (top.y - F.bottom)) / g);
   for (let r = 0; r <= rows; r++) {
     const t = (r / rows) * tEnd, f = r / rows;
-    const c = top.clone().addScaledVector(dir, 0.35 + v0 * t);
+    const c = top.clone().addScaledVector(dir, 0.08 + v0 * t);
     c.y = top.y - 0.5 * g * t * t;
     const w = F.width * (0.5 + 0.5 * (0.85 + 0.35 * f));
     for (let k = 0; k <= cols; k++) {
@@ -386,7 +524,7 @@ function waterfall(L, time, renderer) {
   }));
   sheet.renderOrder = 3;
   // пена в месте падения
-  const bottom = top.clone().addScaledVector(dir, 0.35 + v0 * tEnd); bottom.y = F.bottom + 0.02;
+  const bottom = top.clone().addScaledVector(dir, 0.08 + v0 * tEnd); bottom.y = F.bottom + 0.02;
   const foam = new THREE.Mesh(new THREE.CircleGeometry(1.25, 40).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
     uniforms: { uTime: time },
     vertexShader: `varying vec2 vP; void main(){ vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }`,
@@ -440,10 +578,10 @@ function lightShaft(L, time, renderer) {
   const group = new THREE.Group();
   const mat = new THREE.ShaderMaterial({
     uniforms: { uTime: time },
-    vertexShader: `varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+    vertexShader: `varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying float vD;
       void main(){ vUv = uv; vec4 w = modelMatrix * vec4( position, 1.0 ); vN = normalize( mat3( modelMatrix ) * normal );
-        vV = normalize( cameraPosition - w.xyz ); gl_Position = projectionMatrix * viewMatrix * w; }`,
-    fragmentShader: `uniform float uTime; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+        vV = normalize( cameraPosition - w.xyz ); vD = distance( cameraPosition, w.xyz ); gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `uniform float uTime; varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying float vD;
       float h2( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
       float vn( vec2 p ) { vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
         return mix( mix( h2( i ), h2( i + vec2( 1, 0 ) ), f.x ), mix( h2( i + vec2( 0, 1 ) ), h2( i + vec2( 1, 1 ) ), f.x ), f.y ); }
@@ -452,7 +590,7 @@ function lightShaft(L, time, renderer) {
         float along = smoothstep( 0.1, 0.3, vUv.y ) * ( 1.0 - smoothstep( 0.86, 1.0, vUv.y ) );
         float face = smoothstep( 0.05, 0.6, abs( dot( vN, vV ) ) );
         float rays = 0.65 + 0.35 * vn( vec2( vUv.x * 9.0 + uTime * 0.05, vUv.y * 1.5 ) );
-        float a = across * along * face * rays * 0.34;
+        float a = across * along * face * rays * 0.34 * smoothstep( 1.5, 5.0, vD ); // вблизи камеры — тает
         gl_FragColor = vec4( vec3( 1.0, 0.93, 0.8 ) * a, a );
       }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,

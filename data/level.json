@@ -6,7 +6,7 @@
     "sun": "#ffd9a6", "sunIntensity": 3.4, "sunDirection": [-0.45, 0.75, 0.5],
     "sky": "#b9cbe6", "ground": "#9c8466", "hemiIntensity": 1.7
   },
-  "spawn": [14.14, -9.35, 69.97],
+  "spawn": [16.71, -9.4, 69.99],
   "floor": {
     "tile": 1.5,
     "size": 400,

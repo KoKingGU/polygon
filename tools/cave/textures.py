@@ -105,3 +105,43 @@ save('floor_normal.jpg', normal_map(hf, 7.0), 95)
 W = 512
 wv = fbm(W, 3.4, 21, 2, 40) + 0.35 * fbm(W, 2.4, 22, 8, 90)
 save('water_normal.jpg', normal_map(wv, 2.2), 95)
+
+# ---------- пол храма: каменные плиты рядами, швы, сколы, трещины ----------
+S2 = 1024
+rf = np.random.default_rng(51)
+rows = 6
+yy, xx = np.mgrid[0:S2, 0:S2] / S2
+row = np.floor(yy * rows).astype(int)
+ry = yy * rows - row                                         # 0..1 внутри ряда
+tone = np.zeros((S2, S2)); ex = np.zeros((S2, S2)); sid = np.zeros((S2, S2), dtype=int)
+for r_ in range(rows):
+    widths = []
+    while sum(widths) < 1.0:
+        widths.append(float(rf.uniform(0.14, 0.3)))
+    widths[-1] -= sum(widths) - 1.0
+    if widths[-1] < 0.07: widths[-2] += widths[-1]; widths.pop()
+    edges = np.cumsum([0] + widths)
+    off = float(rf.random())
+    m = row == r_
+    xr = (xx[m] + off) % 1.0
+    k = np.searchsorted(edges, xr, side='right') - 1
+    dx = np.minimum(xr - edges[k], edges[k + 1] - xr) * S2 / (S2 / rows)   # в долях высоты ряда
+    tone[m] = rf.normal(0, 1, len(widths))[k]
+    sid[m] = r_ * 100 + k
+    ex[m] = dx
+ey = np.minimum(ry, 1 - ry)
+edge = np.minimum(ex, ey)                                    # расстояние до шва (в долях ряда)
+joint = np.exp(-(edge / 0.018) ** 2)
+bevel = np.clip(edge / 0.07, 0, 1) ** 0.6
+chip_n = fbm(S2, 1.8, 52, 8, 120)
+chip = (edge < 0.11) & (chip_n > 0.9)                        # сколы у краёв плит
+slab_r = np.random.default_rng(57).random(rows * 100 + 100)[sid]           # у каждой плиты своя «судьба»
+crack = (ridged(S2, 53, 2, 12) ** 3.0) * (slab_r > 0.62)                 # трещины — только на части плит
+big = fbm(S2, 2.4, 54, 1, 40); fine = fbm(S2, 1.1, 55, 60, 512)
+hfl = 0.6 * bevel - 0.5 * chip - 0.5 * crack + 0.06 * big + 0.03 * fine
+cfl = palette(0.55 + 0.08 * tone + 0.06 * big + 0.03 * fine, [(0, (72, 68, 62)), (0.5, (128, 121, 111)), (0.75, (152, 145, 133)), (1, (176, 169, 156))])
+cfl *= (1 - 0.55 * joint - 0.25 * chip - 0.4 * crack)[..., None]
+dirt = np.clip((fbm(S2, 2.6, 56, 1, 30) - 0.6) * 1.5, 0, 1)   # грязь и пыль в низинах
+cfl = cfl * (1 - dirt[..., None] * 0.35) + dirt[..., None] * np.array([84, 76, 66]) * 0.35
+save('flag_color.jpg', cfl.clip(0, 255).astype(np.uint8))
+save('flag_normal.jpg', normal_map(hfl, 6.0), 95)

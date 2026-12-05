@@ -272,7 +272,7 @@ function ground(z, T, inside, path) {
 // ================= колонна =================
 
 /** Стела: прямоугольник с полукруглым верхом (или обломанным), с фаской. Лицевые стороны — резьба. */
-function steleGeometry(W, H, D, brokenAt, rnd) {
+export function steleGeometry(W, H, D, brokenAt, rnd) {
   const arch = H * 0.14, s = new THREE.Shape();
   s.moveTo(-W / 2, 0); s.lineTo(W / 2, 0);
   if (brokenAt) { // обломанный верх — неровная линия
