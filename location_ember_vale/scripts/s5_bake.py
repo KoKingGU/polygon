@@ -107,8 +107,12 @@ def vertex_colors():
         me = ob.data
         a = me.color_attributes.get('BakedCol') or me.color_attributes.new('BakedCol', 'BYTE_COLOR', 'CORNER')
         me.color_attributes.active_color = a
+    restore_v, restore_ov = [], []
     for c in bpy.data.collections:                    # и все родительские коллекции — иначе «not enabled for rendering»
         if c.hide_render: c.hide_render = False; restore_r.append(c)
+        if c.hide_viewport: c.hide_viewport = False; restore_v.append(c)   # скрытые в окне — не выделяются, bake их молча пропускает
+    for ob in obs:
+        if ob.hide_viewport: ob.hide_viewport = False; restore_ov.append(ob)
     bpy.context.view_layer.update()
     sc.render.bake.target = 'VERTEX_COLORS'
     done = 0
@@ -118,6 +122,8 @@ def vertex_colors():
         for o in batch:
             o.hide_set(False); o.hide_render = False; o.select_set(True)
         bpy.context.view_layer.objects.active = batch[0]
+        missed = [o.name for o in batch if not o.select_get()]
+        assert not missed, f'не выделяются для запекания: {missed[:5]}'
         bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}, use_clear=True)
         done += len(batch)
     for ob, orig, tmp in shared:
@@ -128,6 +134,8 @@ def vertex_colors():
         ob.data = orig; bpy.data.meshes.remove(tmp)
     for lc in restore: lc.exclude = True
     for c in restore_r: c.hide_render = True
+    for c in restore_v: c.hide_viewport = True
+    for o in restore_ov: o.hide_viewport = True
     print('vertex colours baked:', done, 'meshes, из них общих (через копию):', len(shared))
     return done
 
