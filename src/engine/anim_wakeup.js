@@ -75,36 +75,51 @@ function alignXZ(model, P, bone, x, z) {
 }
 
 /**
- * keys: [{ t, pose }], lag: { кость: доля запаздывания }. Плотно (30 кадров/с) — свои кривые скорости.
+ * keys: [{ t, pose }] — позы, через которые тело проходит БЕЗ остановок (сплайн Катмулла–Рома:
+ * в промежуточных позах скорость не нулевая; останавливается только в начале и в конце).
+ * lag: { кость: секунды } — кость отстаёт от тела (руки и голова догоняют — движение живее).
  */
 function buildClip(name, keys, lag = {}) {
   const fps = 30, T = keys[keys.length - 1].t, n = Math.round(T * fps) + 1;
   const bones = Object.keys(keys[0].pose), tracks = [];
   const times = Array.from({ length: n }, (_, i) => i / fps);
-  const at = (t, bone) => {
-    const L = lag[bone] ?? 0;
-    for (let k = 0; k < keys.length - 1; k++) {
-      const a = keys[k], b = keys[k + 1];
-      if (t <= b.t || k === keys.length - 2) {
-        const span = b.t - a.t;
-        let u = Math.min(1, Math.max(0, (t - a.t - L * span) / (span * (1 - L))));
-        u = ease(u);
-        return [a.pose[bone], b.pose[bone], u];
-      }
-    }
+  const K = keys.length, kt = keys.map((k) => k.t);
+  const hermite = (p0, m0, p1, m1, u, dt) => {
+    const u2 = u * u, u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * dt * m0 + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * dt * m1;
   };
   for (const bone of bones) {
-    const qv = [], pv = [];
-    const q = new THREE.Quaternion(), p = new THREE.Vector3();
-    for (const t of times) {
-      const [A, B, u] = at(t, bone);
-      q.slerpQuaternions(A.q, B.q, u); qv.push(q.x, q.y, q.z, q.w);
-      p.lerpVectors(A.p, B.p, u); pv.push(p.x, p.y, p.z);
+    // значения в ключах (кватернионы — в одной «половине», чтобы не крутились длинным путём)
+    const Q = [], Pp = [];
+    for (let k = 0; k < K; k++) {
+      const q = keys[k].pose[bone].q.clone();
+      if (k && Q[k - 1].dot(q) < 0) q.set(-q.x, -q.y, -q.z, -q.w);
+      Q.push(q); Pp.push(keys[k].pose[bone].p.clone());
+    }
+    const comp = (k) => [Q[k].x, Q[k].y, Q[k].z, Q[k].w, Pp[k].x, Pp[k].y, Pp[k].z];
+    const V = Array.from({ length: K }, (_, k) => comp(k));
+    const M = V.map((_, k) => (k === 0 || k === K - 1) ? V[k].map(() => 0)
+      : V[k].map((_, c) => (V[k + 1][c] - V[k - 1][c]) / (kt[k + 1] - kt[k - 1])));
+    const qv = [], pv = [], L = lag[bone] ?? 0;
+    for (const t0 of times) {
+      const t = Math.min(T, Math.max(0, t0 - L));
+      let k = 0; while (k < K - 2 && t > kt[k + 1]) k++;
+      const dt = kt[k + 1] - kt[k], u = Math.min(1, Math.max(0, (t - kt[k]) / dt));
+      const v = V[k].map((_, c) => hermite(V[k][c], M[k][c], V[k + 1][c], M[k + 1][c], u, dt));
+      const q = new THREE.Quaternion(v[0], v[1], v[2], v[3]).normalize();
+      qv.push(q.x, q.y, q.z, q.w); pv.push(v[4], v[5], v[6]);
     }
     tracks.push(new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, times, qv));
     if (bone === 'pelvis' || bone === 'root') tracks.push(new THREE.VectorKeyframeTrack(`${bone}.position`, times, pv));
   }
   return new THREE.AnimationClip(name, T, tracks);
+}
+
+/** Смесь двух поз (k: 0 — A, 1 — B). */
+function blendPose(A, B, k) {
+  const out = {};
+  for (const n of Object.keys(A)) out[n] = { q: A[n].q.clone().slerp(B[n].q, k), p: A[n].p.clone().lerp(B[n].p, k) };
+  return out;
 }
 
 export function makeWakeUpClip(clips, model) {
@@ -148,12 +163,48 @@ export function makeWakeUpClip(clips, model) {
   // «встал»: стопы там же, где были в приседе
   const up = clonePose(stand);
   { const f = feet(up), k = feet(kneel); moveWorld(model, up, 'pelvis', k.x - f.x, 0, k.z - f.z); }
-  window.__end = worldAt(model, up, 'pelvis');
+
+  // ---- приходит в себя (лежит): вдохи, поворот головы, шевелится рука ----
+  const inhale = (P, k = 1) => { const o = clonePose(P); turnWorld(model, o, 'spine_02', 'x', 2.5 * k); turnWorld(model, o, 'spine_03', 'x', 3.5 * k); turnWorld(model, o, 'Head', 'x', -3 * k); return o; };
+  const L1 = inhale(lying, 0.7);
+  const L2 = clonePose(lying); turnWorld(model, L2, 'Head', 'z', 28);                       // голова поворачивается набок
+  const L3 = inhale(L2, 1.1); turnWorld(model, L3, 'Head', 'z', 8);
+  for (const s of ['r']) { turnWorld(model, L3, `upperarm_${s}`, 'y', 14); turnWorld(model, L3, `lowerarm_${s}`, 'x', -20); }   // рука шевельнулась
+  // подготовка: подбородок к груди, колени чуть подтянуты, локти упираются
+  const prep = clonePose(lying);
+  turnWorld(model, prep, 'Head', 'x', 18); turnWorld(model, prep, 'spine_03', 'x', 6);
+  for (const s of ['l', 'r']) { turnWorld(model, prep, `thigh_${s}`, 'x', -22); turnWorld(model, prep, `calf_${s}`, 'x', 38); }
+
+  // ---- вес: наклон вперёд над стопами и толчок руками ----
+  const push = blendPose(sit, kneel, 0.45);
+  turnWorld(model, push, 'pelvis', 'x', 16); turnWorld(model, push, 'spine_02', 'x', 10);
+  moveWorld(model, push, 'pelvis', 0, -0.04, 0);
+  for (const s of ['l', 'r']) {
+    const side = worldAt(model, push, `upperarm_${s}`).x > worldAt(model, push, 'pelvis').x ? 1 : -1;
+    aim(model, push, `upperarm_${s}`, `lowerarm_${s}`, [0.25 * side, -0.9, 0.2]);
+    aim(model, push, `lowerarm_${s}`, `hand_${s}`, [0.05 * side, -1, 0.05]);
+  }
+  // выпрямляется с «перелётом»: грудь вверх-назад, потом оседает (колени мягко сгибаются) и встаёт
+  const rise = clonePose(up);
+  turnWorld(model, rise, 'spine_02', 'x', -5); turnWorld(model, rise, 'spine_03', 'x', -5); turnWorld(model, rise, 'Head', 'x', -4);
+  moveWorld(model, rise, 'pelvis', 0, -0.03, 0);
+  const settle = clonePose(up);
+  for (const s of ['l', 'r']) { turnWorld(model, settle, `thigh_${s}`, 'x', -9); turnWorld(model, settle, `calf_${s}`, 'x', 17); turnWorld(model, settle, `foot_${s}`, 'x', -8); }
+  moveWorld(model, settle, 'pelvis', 0, -0.045, 0);
+  turnWorld(model, settle, 'spine_02', 'x', 4); turnWorld(model, settle, 'Head', 'x', 5);
+
   return buildClip('WakeUp', [
     { t: 0.0, pose: lying },
-    { t: 1.2, pose: lying },
-    { t: 2.7, pose: sit },
-    { t: 4.1, pose: kneel },
-    { t: 5.5, pose: up },
-  ], { Head: 0.15, neck_01: 0.1, upperarm_l: 0.12, upperarm_r: 0.12, lowerarm_l: 0.18, lowerarm_r: 0.18, hand_l: 0.2, hand_r: 0.2 });
+    { t: 1.0, pose: L1 },        // вдох
+    { t: 1.8, pose: L2 },        // выдох, голова набок
+    { t: 2.6, pose: L3 },        // вдох, рука шевельнулась
+    { t: 3.3, pose: prep },      // подбородок к груди, колени подтянуты
+    { t: 4.15, pose: sit },      // сел, упёрся руками
+    { t: 4.75, pose: push },     // наклон и толчок
+    { t: 5.3, pose: kneel },     // на колене
+    { t: 6.1, pose: rise },      // выпрямился, грудь вверх
+    { t: 6.65, pose: settle },   // осел
+    { t: 7.3, pose: up },        // стоит
+  ], { Head: 0.14, neck_01: 0.08, spine_03: 0.03, clavicle_l: 0.06, clavicle_r: 0.06, upperarm_l: 0.1, upperarm_r: 0.1,
+    lowerarm_l: 0.16, lowerarm_r: 0.16, hand_l: 0.2, hand_r: 0.2 });
 }
