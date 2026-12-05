@@ -96,6 +96,13 @@ def vertex_colors():
         ob = bpy.data.objects.get(n)
         if ob and ob.data.name not in seen: obs.append(ob); seen.add(ob.data.name)
     obs = [o for o in obs if len(o.data.polygons) and o.data.materials]
+    # меш, общий у сотен объектов (скалы, натёки), Blender в цвет вершин не запекает — молча оставляет белым.
+    # Запекаем во временную копию и переносим цвет обратно.
+    shared = []
+    for ob in obs:
+        if ob.data.users > 1:
+            orig = ob.data; tmp = orig.copy(); tmp.name = orig.name + '__bake'
+            ob.data = tmp; shared.append((ob, orig, tmp))
     for ob in obs:
         me = ob.data
         a = me.color_attributes.get('BakedCol') or me.color_attributes.new('BakedCol', 'BYTE_COLOR', 'CORNER')
@@ -113,9 +120,15 @@ def vertex_colors():
         bpy.context.view_layer.objects.active = batch[0]
         bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}, use_clear=True)
         done += len(batch)
+    for ob, orig, tmp in shared:
+        src = tmp.color_attributes['BakedCol']
+        c = np.zeros(len(src.data) * 4, np.float32); src.data.foreach_get('color', c)
+        dst = orig.color_attributes.get('BakedCol') or orig.color_attributes.new('BakedCol', 'BYTE_COLOR', 'CORNER')
+        dst.data.foreach_set('color', c); orig.color_attributes.active_color = dst
+        ob.data = orig; bpy.data.meshes.remove(tmp)
     for lc in restore: lc.exclude = True
     for c in restore_r: c.hide_render = True
-    print('vertex colours baked:', done, 'meshes')
+    print('vertex colours baked:', done, 'meshes, из них общих (через копию):', len(shared))
     return done
 
 

@@ -132,10 +132,10 @@ def main():
         if not a or not len(me.polygons): continue
         n_b += 1
         c = np.zeros(len(a.data) * 4, np.float32); a.data.foreach_get('color', c); c = c.reshape(-1, 4)
-        if c[:, :3].max() < 0.02: black.append(me.name)
+        if c[:, :3].max() < 0.02 or c[:, :3].min() > 0.98: black.append(me.name)   # чёрный или белый = не запеклось
     glow = [n for n in black if any(k in n.lower() for k in ('glow', 'rune', 'core', 'crystal'))]
     real_black = [n for n in black if n not in glow]
-    W(f'- {ok(not real_black)} мешей с запечённым цветом: {n_b}; чёрных (ошибка запекания): {len(real_black)} {real_black[:5]}; '
+    W(f'- {ok(not real_black)} мешей с запечённым цветом: {n_b}; чёрных/белых (не запеклось): {len(real_black)} {real_black[:5]}; '
       f'чисто светящихся (цвет — в emissive): {len(glow)}')
     if real_black: issues.append(f'чёрные после запекания: {real_black[:5]}')
 
