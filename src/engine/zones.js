@@ -6,23 +6,36 @@
 
 import * as THREE from 'three';
 import { buildRuins } from './ruins.js';
+import { buildCave } from './cave.js';
 import { createGroundHeight } from './ground_height.js';
 
 /**
  * Строит локации. Возвращает { boxes — столкновения, groundHeight(x, z, maxY) — высота под ногами,
- * update(dt) — анимация (ветер, огонь…) }.
+ * cameraClip(x, y, z) — может ли там быть камера, shadowFocus(pos) — где держать тени,
+ * light() — насколько светло вокруг героя (0 — пещера, 1 — снаружи), update(dt, ctx) — анимация }.
  * bust — добавляет к адресу файла метку версии; renderer — нужен для частиц и качества текстур.
  */
 export async function buildZones(scene, zones = [], makeBox, bust = (u) => u, renderer = null) {
-  const boxes = [], updaters = [], walk = [];
+  const boxes = [], updaters = [], walk = [], grounds = [], clips = [], focus = [], lights = [];
   for (const z of zones) {
     if (z.type === 'forest') scene.add(forestGround(z));
     else if (z.type === 'ruins') {
       const r = await buildRuins(scene, z, makeBox, bust, renderer);
       boxes.push(...r.boxes); walk.push(...(r.walk ?? [])); updaters.push(r.update);
+    } else if (z.type === 'cave') {
+      const c = await buildCave(scene, z, bust, renderer);
+      boxes.push(...c.boxes); grounds.push(c.ground); clips.push(c.cameraClip); focus.push(c.shadowFocus);
+      lights.push(c.light); updaters.push(c.update);
     } else console.warn('Неизвестный тип локации', z);
   }
-  return { boxes, groundHeight: createGroundHeight(walk), update: (dt) => { for (const u of updaters) u(dt); } };
+  return {
+    boxes,
+    groundHeight: createGroundHeight(walk, grounds),
+    cameraClip: clips.length ? (x, y, z) => clips.every((f) => f(x, y, z)) : null,
+    shadowFocus: (p) => { for (const f of focus) { const r = f(p); if (r) return r; } return null; },
+    light: () => lights.reduce((m, f) => Math.min(m, f()), 1),
+    update: (dt, ctx) => { for (const u of updaters) u(dt, ctx); },
+  };
 }
 
 // ---------- Земля леса ----------

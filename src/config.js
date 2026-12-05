@@ -149,8 +149,8 @@ export const CONFIG = {
   // оно роняло FPS с 60 до 30–40. Без свечения кадр рисуется напрямую, быстрее.
   graphics: {
     low:  { pixelRatio: 0.75, antialias: false, shadowMap: 512, bloom: false },
-    normal: { pixelRatio: 1, antialias: false, shadowMap: 2048, bloom: false },
-    high: { pixelRatio: 2, antialias: true, shadowMap: 2048, bloom: true },
+    normal: { pixelRatio: 1, antialias: false, shadowMap: 4096, bloom: false },
+    high: { pixelRatio: 2, antialias: true, shadowMap: 4096, bloom: true },
     // strength — сила свечения, radius — насколько широко расплывается,
     // threshold — с какой яркости начинает светиться (меньше — светится больше мест);
     // resolution — в каком разрешении считать свечение (0.25 — четверть экрана, быстрее; 0.5 — половина).

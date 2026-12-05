@@ -30,15 +30,24 @@ export class CameraRig {
 
   snapTo(target) {
     this.focus.copy(target);
-    this._apply();
+    this._apply(0);
   }
 
   update(target, dt) {
     this.focus.lerp(target, Math.min(this.cfg.follow * dt, 1));
-    this._apply();
+    this._apply(dt);
   }
 
-  _apply() {
+  /**
+   * clip(x, y, z) → true, если в точке воздух (камера не лезет в скалы пещеры);
+   * groundAt(x, z) → высота пола под камерой. Задаёт main.js из локаций.
+   */
+  setWorld(clip, groundAt) {
+    this.clip = clip;
+    this.groundAt = groundAt;
+  }
+
+  _apply(dt) {
     const v = this.cfg;
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
@@ -50,8 +59,22 @@ export class CameraRig {
     pivot.y += v.lookHeight;
     pivot.addScaledVector(right, v.shoulder);
 
-    const pos = pivot.clone().addScaledVector(fwd, -this.distance);
-    if (pos.y < 0.25) pos.y = 0.25; // не проваливаться под пол, когда смотрим вверх
+    let dist = this.distance;
+    if (this.clip) {
+      // от головы к камере: где начинается камень — дальше камере нельзя
+      let free = dist;
+      const p = new THREE.Vector3();
+      for (let d = 0.25; d <= dist + 0.3; d += 0.1) {
+        p.copy(pivot).addScaledVector(fwd, -d);
+        if (!this.clip(p.x, p.y, p.z)) { free = Math.max(0.35, d - 0.35); break; }
+      }
+      // к стене — сразу, от стены — плавно
+      this.room = free < (this.room ?? dist) || !dt ? free : Math.min(free, this.room + 3 * dt);
+      dist = Math.min(dist, this.room);
+    }
+    const pos = pivot.clone().addScaledVector(fwd, -dist);
+    const gy = this.groundAt ? this.groundAt(pos.x, pos.z) : 0;
+    if (pos.y < gy + 0.25) pos.y = gy + 0.25; // не проваливаться под пол, когда смотрим вверх
     this.camera.position.copy(pos);
     this.camera.lookAt(pos.clone().add(fwd));
   }

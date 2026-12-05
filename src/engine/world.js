@@ -51,8 +51,14 @@ export function createScene(level, cfg, quality) {
   return { scene, sun, floor, objects };
 }
 
-/** Солнце и область теней ездят за игроком — тени чёткие при маленькой карте теней. */
-export function followSun(sun, target) {
+/**
+ * Солнце и область теней ездят за игроком — тени чёткие при маленькой карте теней.
+ * area — другой размер области (например, вся пещера целиком, чтобы внутрь не светило сквозь скалу).
+ */
+export function followSun(sun, target, area = null) {
+  const cam = sun.shadow.camera;
+  const a = area ?? sun.userData.area ?? (sun.userData.area = cam.right);
+  if (cam.right !== a) { Object.assign(cam, { left: -a, right: a, top: a, bottom: -a }); cam.updateProjectionMatrix(); }
   sun.target.position.copy(target);
   sun.position.copy(target).addScaledVector(sun.userData.dir, 70); // далеко — чтобы тени давали и высокие объекты
 }
@@ -74,7 +80,8 @@ function setupHaze(h) {
 	{
 		float hzD = length( vHazeWorld.xz - cameraPosition.xz );
 		float hz = ( 1.0 - exp( - max( hzD - ${num(h.start ?? 12)}, 0.0 ) * ${num(h.density ?? 0.018)} ) )
-			* exp( - max( vHazeWorld.y, 0.0 ) * ${num(h.falloff ?? 0.3)} );
+			* exp( - max( vHazeWorld.y, 0.0 ) * ${num(h.falloff ?? 0.3)} )
+			* smoothstep( -4.0, -0.5, vHazeWorld.y ); // под землёй (пещера, ущелье) дымки нет
 		gl_FragColor.rgb = mix( gl_FragColor.rgb, ${color}, hz * ${num(h.amount ?? 0.6)} );
 	}
 #endif`;

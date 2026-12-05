@@ -38,7 +38,8 @@ export function convexHull(points) {
 /** Выталкивает круг (pos.x, pos.z, r) из всех препятствий. Меняет pos. */
 export function resolveCircle(pos, r, obstacles) {
   for (const b of obstacles) {
-    if (b.kind === 'circle') pushFromCircle(pos, r, b);
+    if (b.kind === 'grid') pushFromGrid(pos, r, b);
+    else if (b.kind === 'circle') pushFromCircle(pos, r, b);
     else if (b.kind === 'poly') pushFromPolygon(pos, r, b);
     else pushFromBox(pos, r, b);
   }
@@ -61,6 +62,24 @@ function pushFromBox(pos, r, b) {
     const oz = b.hz - Math.abs(pos.z - b.z) + r;
     if (ox < oz) pos.x += Math.sign(pos.x - b.x || 1) * ox;
     else pos.z += Math.sign(pos.z - b.z || 1) * oz;
+  }
+}
+
+/** Сетка проходимости (пещера): walk[j * nx + i] = 0 — клетка-стена размером cell × cell. */
+export function makeGridObstacle(x0, z0, cell, nx, nz, walk) {
+  return { kind: 'grid', x0, z0, cell, nx, nz, walk };
+}
+
+function pushFromGrid(pos, r, g) {
+  const h = g.cell / 2;
+  const i0 = Math.floor((pos.x - r - g.x0) / g.cell), i1 = Math.ceil((pos.x + r - g.x0) / g.cell);
+  const j0 = Math.floor((pos.z - r - g.z0) / g.cell), j1 = Math.ceil((pos.z + r - g.z0) / g.cell);
+  if (i1 < 0 || j1 < 0 || i0 >= g.nx || j0 >= g.nz) return; // вне участка
+  for (let j = Math.max(0, j0); j <= Math.min(g.nz - 1, j1); j++) {
+    for (let i = Math.max(0, i0); i <= Math.min(g.nx - 1, i1); i++) {
+      if (g.walk[j * g.nx + i]) continue;
+      pushFromBox(pos, r, { x: g.x0 + i * g.cell, z: g.z0 + j * g.cell, hx: h, hz: h });
+    }
   }
 }
 

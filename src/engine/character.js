@@ -13,6 +13,7 @@ export class CharacterView {
     this.model.traverse((n) => {
       if (!n.isMesh) return;
       n.castShadow = true;
+      n.receiveShadow = true; // в тени скал (пещера) герой тоже в тени
       n.frustumCulled = false; // у анимированных моделей рамка не обновляется
       n.material = toLambert(n.material);
     });

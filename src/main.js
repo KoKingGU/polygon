@@ -60,11 +60,14 @@ async function start() {
   const audio = createAudio(CONFIG.audio?.sounds, CONFIG.audio?.volume ?? 0.7, bust);
   const bladeA = new THREE.Vector3(), bladeB = new THREE.Vector3(), hitAt = new THREE.Vector3();
   let lastSwing = 0, wasArmed = false, wasDead = false;
+  const swordEnvMats = [];
+  blade?.group.traverse((o) => { if (o.material?.envMap) { o.material.userData.envBase = o.material.envMapIntensity; swordEnvMats.push(o.material); } });
   const player = new PlayerLogic(CONFIG.player, level.spawn ?? [0, 0, 0], view.animLengths(), view.rootMotion);
   const marker = createTargetMarker(); // кружок под целью удара
   scene.add(marker);
 
   const rig = new CameraRig(CONFIG.camera, window.innerWidth / window.innerHeight);
+  rig.setWorld(zones.cameraClip, (x, z) => zones.groundHeight(x, z, 99)); // камера не лезет в скалы пещеры
   const input = new Input(window);
   input.setPointerLockTarget(renderer.domElement);
   const target = new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z);
@@ -99,7 +102,7 @@ async function start() {
     }, { boxes, enemies, groundHeight: zones.groundHeight });
     for (const e of hits) hitDummy(e, player.pos.x, player.pos.z);
     updateDummies(enemies, dt);
-    zones.update(dt);
+    zones.update(dt, { player });
     updateTargetMarker(marker, player.target);
     view.sync(player, dt);
 
@@ -127,7 +130,11 @@ async function start() {
     target.set(player.pos.x, player.pos.y, player.pos.z);
     rig.update(target, dt);
     followFloor(floor, target);
-    followSun(sun, target);
+    const focus = zones.shadowFocus(player.pos); // в пещере тени держим на всю пещеру
+    followSun(sun, focus?.center ?? target, focus?.area);
+    // в темноте отражения неба на клинке гаснут
+    const lightK = Math.max(0.06, zones.light());
+    for (const m of swordEnvMats) m.envMapIntensity = m.userData.envBase * lightK;
     post.render();
 
     if (input.justPressed('debug')) ui.fps.hidden = !ui.fps.hidden;

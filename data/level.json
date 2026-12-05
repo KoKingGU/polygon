@@ -6,7 +6,7 @@
     "sun": "#ffd9a6", "sunIntensity": 3.4, "sunDirection": [-0.45, 0.75, 0.5],
     "sky": "#b9cbe6", "ground": "#9c8466", "hemiIntensity": 1.7
   },
-  "spawn": [0, 0, 0],
+  "spawn": [14.14, -9.35, 69.97],
   "floor": {
     "tile": 1.5,
     "size": 400,
@@ -15,6 +15,7 @@
     "line": "#55739a"
   },
   "zones": [
+    { "type": "cave", "darkness": 0.08, "exposureInside": 2.0 },
     {
       "id": "ruins", "type": "ruins", "center": [0, -32], "size": [110, 110], "seed": 5,
       "path": [[0, 24], [1, 8], [0, -10], [0, -32], [0, -50], [-5, -68], [-3, -88]], "pathWidth": 4.5, "tile": 5,

@@ -39,7 +39,7 @@ export async function buildSword(renderer, bust = (u) => u, cfg = {}) {
   const B = { length: 0.78, width: 0.033, thick: 0.0068, curve: 0.036, y0: 0.135, ...cfg.blade };
   const group = new THREE.Group();
   group.name = 'CurvedBlade';
-  const add = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; group.add(m); return m; };
+  const add = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; group.add(m); return m; };
 
   add(bladeGeometry(B), bladeMat);
 
