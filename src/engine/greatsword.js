@@ -1,8 +1,10 @@
-// Three.js: тяжёлый меч (второе оружие). Широкий клинок: чёрная середина в латунной кованой оправе,
-// острие — стрельчатая арка. Гарда — поперечина с головами зверей на концах, в центре — череп
-// над грудной клеткой и шип, уходящий в чёрную середину клинка. Рукоять — чёрные сегменты между
-// латунными кольцами, тяжёлое латунное навершие с острым концом. Всё построено кодом, текстуры —
-// картинки из assets/textures/greatsword (их рисует tools/greatsword/bake.html).
+// Three.js: тяжёлый меч (второе оружие). Клинок широкий у гарды и плавно сужается к острию
+// (выпуклая линия, а не треугольник): чёрная середина в гладкой золотой оправе с острыми фасками,
+// на чёрной середине — золотые знаки (те же, что на камнях храма). Гарда — золотая крестовая
+// пластина с круглой выпуклой серединой, по бокам — перекладины из чёрных сегментов между
+// золотыми кольцами и заострённые наконечники. Рукоять — чёрные сегменты между кольцами,
+// навершие с венцом и острым концом. Всё построено кодом, текстуры — assets/textures/greatsword
+// (их рисует tools/greatsword/bake.html).
 //
 // Оси меча (как у src/engine/sword.js): +Y — вдоль клинка (кулак около 0, острие вверху),
 // X — ширина клинка, Z — толщина.
@@ -12,18 +14,19 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const DIR = 'assets/textures/greatsword/';
 
-/** Размеры (м). Клинок 0.86 + гарда + рукоять под одну руку с запасом + навершие ≈ 1.29 м. */
+/** Размеры (м). */
 const G = {
-  y0: 0.118,          // где начинается клинок (над гардой)
-  length: 0.86,       // длина клинка
-  width: 0.124,       // ширина у основания
-  thick: 0.0125,      // толщина по латунной оправе у основания
+  y0: 0.104,          // где начинается клинок (основание — внутри гарды)
+  length: 0.88,       // длина клинка
+  width: 0.13,        // ширина у гарды
+  thick: 0.013,       // толщина по оправе у гарды
   panel: 0.42,        // ширина чёрной середины — доля ширины клинка
-  panelEnd: 0.885,    // где чёрная середина сходится в арку (доля длины)
-  tipStart: 0.8,      // где начинается острие
-  guardY: 0.088,      // центр поперечины гарды
-  gripTop: 0.062, gripBottom: -0.238,
+  panelEnd: 0.86,     // где чёрная середина сходится в арку (доля длины)
+  glyphs: [0.1, 0.74], // где идут знаки (доли длины)
+  guardY: 0.088,      // центр гарды
+  gripBottom: -0.238,
 };
+const CELLS = 14;     // знаков в столбике текстуры glyphs.png
 
 /**
  * @returns { group, base, tip } — модель и две точки на клинке (в осях меча) для следа удара.
@@ -37,35 +40,34 @@ export async function buildGreatsword(renderer, bust = (u) => u, cfg = {}) {
     t.anisotropy = renderer.capabilities.getMaxAnisotropy();
     return t;
   };
-  const [bC, bR, bN, dC, dR, dN] = await Promise.all([
-    tex('brass_color.jpg', true), tex('brass_rough.jpg', false), tex('brass_normal.jpg', false),
+  const [gC, gR, gN, dC, dR, dN, glyphs] = await Promise.all([
+    tex('gold_color.jpg', true), tex('gold_rough.jpg', false), tex('gold_normal.jpg', false),
     tex('dark_color.jpg', true), tex('dark_rough.jpg', false), tex('dark_normal.jpg', false),
+    tex('glyphs.png', false),
   ]);
+  glyphs.wrapS = THREE.ClampToEdgeWrapping;
   const env = cfg.envMap ?? neutralEnvironment(renderer, cfg.sunDirection);
-  const brass = new THREE.MeshStandardMaterial({
-    map: bC, roughnessMap: bR, normalMap: bN, normalScale: new THREE.Vector2(0.9, 0.9),
-    metalness: 1, roughness: 1, envMap: env, envMapIntensity: 1.15,
+  const gold = new THREE.MeshStandardMaterial({
+    map: gC, roughnessMap: gR, normalMap: gN, normalScale: new THREE.Vector2(0.35, 0.35),
+    metalness: 1, roughness: 1, envMap: env, envMapIntensity: 1.2,
   });
   const dark = new THREE.MeshStandardMaterial({
-    map: dC, roughnessMap: dR, normalMap: dN, normalScale: new THREE.Vector2(0.7, 0.7),
+    map: dC, roughnessMap: dR, normalMap: dN, normalScale: new THREE.Vector2(0.5, 0.5),
     metalness: 0.55, roughness: 1, envMap: env, envMapIntensity: 0.9,
   });
-  // мелкие латунные детали: та же латунь, вмятины мельче и мягче
-  const brassSmall = brass.clone(); brassSmall.normalScale = new THREE.Vector2(0.45, 0.45);
+  // знаки: то же золото, вырезано по маске (чёткий край), чуть над чёрной поверхностью
+  const glyphMat = gold.clone();
+  Object.assign(glyphMat, { alphaMap: glyphs, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, normalMap: null });
 
   const group = new THREE.Group();
   group.name = 'Greatsword';
   const add = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; group.add(m); return m; };
 
-  // клинок: группы вершин 0 — латунь, 1 — чёрная середина
-  const blade = bladeGeometry();
-  add(blade, [brass, dark]);
-
-  // латунные детали: гарда, кольца, навершие (одна геометрия — меньше вызовов отрисовки)
-  const brassParts = [...guardParts(), ...gripRings(), pommel()];
-  add(boxUV(mergeGeometries(brassParts.map((g) => g.index ? g.toNonIndexed() : g), false), 16), brassSmall);
-  // чёрное: сегменты рукояти и глазницы черепа
-  add(boxUV(mergeGeometries([...gripCore(), ...skullSockets()].map((g) => g.index ? g.toNonIndexed() : g), false), 9), dark);
+  add(bladeGeometry(), [gold, dark]);                         // группы: 0 — золото, 1 — чёрная середина
+  add(glyphStrip(), glyphMat).castShadow = false;
+  const nonIdx = (list) => list.map((g) => (g.index ? g.toNonIndexed() : g));
+  add(boxUV(mergeGeometries(nonIdx([...guardGold(), ...gripRings(), pommel()]), false), 10), gold);
+  add(boxUV(mergeGeometries(nonIdx([...guardDark(), ...gripCore()]), false), 9), dark);
 
   const pt = (s) => new THREE.Vector3(0, G.y0 + s * G.length, 0);
   return { group, base: pt(0.3), tip: pt(0.99) };
@@ -75,57 +77,53 @@ export async function buildGreatsword(renderer, bust = (u) => u, cfg = {}) {
 
 const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-/** Половина ширины клинка на доле длины s: почти параллельные края, у острия — арка. */
+/** Половина ширины клинка на доле длины s: от гарды плавно уже, к острию — выпуклой дугой в точку. */
 function halfWidth(s) {
-  const w0 = G.width / 2, wT = w0 * 0.84;
-  if (s < G.tipStart) return w0 + (wT - w0) * (s / G.tipStart);
-  const t = (s - G.tipStart) / (1 - G.tipStart);
-  return wT * Math.pow(Math.max(0, 1 - t * t), 0.62);
+  return (G.width / 2) * (1 - 0.2 * s) * Math.pow(Math.max(0, 1 - Math.pow(s, 2.3)), 0.5);
 }
 
-/** Половина ширины чёрной середины: вдоль клинка — доля ширины, к panelEnd сходится аркой. */
+/** Половина ширины чёрной середины: доля ширины клинка, к panelEnd сходится аркой. */
 function panelHalf(s) {
-  const a = G.panelEnd - 0.17;
-  const p = halfWidth(Math.min(s, a)) * G.panel;
-  if (s <= a) return p;
+  const a = G.panelEnd - 0.14;
+  if (s <= a) return halfWidth(s) * G.panel;
   const t = (s - a) / (G.panelEnd - a);
-  return t >= 1 ? 0 : p * Math.sqrt(1 - t * t);
+  return t >= 1 ? 0 : halfWidth(s) * G.panel * Math.sqrt(1 - t * t);
+}
+
+/** Толщина оправы и утопленной середины (у арки середина выходит на уровень оправы). */
+function thick(s) {
+  const tRim = (G.thick / 2) * (1 - 0.55 * s), close = sm(G.panelEnd - 0.05, G.panelEnd, s);
+  return { tRim, tPanel: tRim * (0.7 + 0.3 * close), close };
 }
 
 /**
- * Сечение — 8 точек по одной стороне (от левой кромки к правой): кромка, латунная оправа (скос и
- * плоский бортик), ступенька вниз, чёрная середина, ступенька вверх, бортик, скос, кромка.
- * Обратная сторона — зеркально. Кромки острые (общая точка с z = 0).
+ * Сечение — 10 точек по одной стороне (слева направо): кромка, острая фаска кромки, скос оправы,
+ * плоский бортик, ступенька вниз, чёрная середина, ступенька вверх, бортик, скос, фаска, кромка.
+ * Обратная сторона — зеркально.
  */
 function section(s) {
-  const w = halfWidth(s), p = panelHalf(s);
-  const k = 1 - 0.5 * s;                                           // к острию тоньше
-  const tRim = (G.thick / 2) * k, close = sm(G.panelEnd - 0.06, G.panelEnd, s);
-  const tPanel = tRim * (0.72 + 0.28 * close);                     // середина утоплена, у арки выходит на уровень оправы
-  const wall = 0.0016 * (1 - close);
-  const rim = Math.max(0.0005, Math.min(0.0075, w - p - wall - 0.006));
+  const w = halfWidth(s), p = panelHalf(s), { tRim, tPanel, close } = thick(s);
+  const wall = 0.0014 * (1 - close);
+  const edge = Math.min(0.0055, w * 0.12);                          // ширина острой фаски кромки
+  const flat = Math.max(0.0004, Math.min(0.0045, (w - p - wall - edge) * 0.35));
   const y = G.y0 + s * G.length;
+  const tE = tRim * 0.22;                                            // толщина на фаске
   return [
-    [-w, y, 0], [-(p + wall + rim), y, tRim], [-(p + wall), y, tRim], [-p, y, tPanel],
-    [p, y, tPanel], [p + wall, y, tRim], [p + wall + rim, y, tRim], [w, y, 0],
+    [-w, y, 0], [-(w - edge), y, tE], [-(p + wall + flat), y, tRim], [-(p + wall), y, tRim], [-p, y, tPanel],
+    [p, y, tPanel], [p + wall, y, tRim], [p + wall + flat, y, tRim], [w - edge, y, tE], [w, y, 0],
   ];
 }
 
 function bladeGeometry() {
-  const n = 160, pos = [], uv = [], idx = [];
-  const groups = [];
-  const UVS = 1 / 0.26;                              // одна плитка текстуры — 26 см
-  // полосы: [точка a, точка b, материал]
-  const strips = [[0, 1, 0], [1, 2, 0], [2, 3, 0], [3, 4, 1], [4, 5, 0], [5, 6, 0], [6, 7, 0]];
+  const n = 200, pos = [], uv = [], idx = [], groups = [];
+  const UVS = 1 / 0.3;                                              // плитка текстуры — 30 см
+  const strips = [[0, 1, 0], [1, 2, 0], [2, 3, 0], [3, 4, 0], [4, 5, 1], [5, 6, 0], [6, 7, 0], [7, 8, 0], [8, 9, 0]];
   for (const side of [1, -1]) {
     for (const [a, b, mat] of strips) {
       const start = pos.length / 3, istart = idx.length;
       for (let i = 0; i <= n; i++) {
-        const s = Math.pow(i / n, 1.0), P = section(s);
-        for (const q of [P[a], P[b]]) {
-          pos.push(q[0], q[1], q[2] * side);
-          uv.push(q[0] * UVS + (side < 0 ? 0.5 : 0), q[1] * UVS);
-        }
+        const P = section(i / n);
+        for (const q of [P[a], P[b]]) { pos.push(q[0], q[1], q[2] * side); uv.push(q[0] * UVS + (side < 0 ? 0.5 : 0), q[1] * UVS); }
       }
       for (let i = 0; i < n; i++) {
         const k = start + i * 2;
@@ -138,126 +136,135 @@ function bladeGeometry() {
   // торец у гарды (закрыт гардой)
   const P0 = section(0), c = pos.length / 3, ist = idx.length;
   for (const side of [1, -1]) for (const q of P0) { pos.push(q[0], q[1], q[2] * side); uv.push(0, 0); }
-  for (let i = 0; i < 7; i++) idx.push(c + i, c + i + 1, c + 8 + i, c + i + 1, c + 9 + i, c + 8 + i);
+  for (let i = 0; i < 9; i++) idx.push(c + i, c + i + 1, c + 10 + i, c + i + 1, c + 11 + i, c + 10 + i);
   groups.push([ist, idx.length - ist, 0]);
-
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
   for (const [st, cnt, m] of groups) g.addGroup(st, cnt, m);
-  g.computeVertexNormals();
-  // нормали — наружу: проверяем на середине клинка (сторона +Z должна смотреть в +Z)
-  const probe = (Math.floor(n / 2) * 2) + (3 * (n + 1) * 2);    // полоса «середина», сторона +Z
-  if (g.attributes.normal.getZ(probe) < 0) {
-    const I = g.index.array; for (let i = 0; i < I.length; i += 3) [I[i + 1], I[i + 2]] = [I[i + 2], I[i + 1]];
-    g.computeVertexNormals();
+  return sharpNormals(g);
+}
+
+/**
+ * Полоса знаков на чёрной середине (обе стороны). Ширина — 80% середины; по длине каждая клетка
+ * текстуры — квадрат шириной с полосу, поэтому знаки не растягиваются и к острию мельчают вместе
+ * с клинком. Полоса кончается на целом знаке.
+ */
+function glyphStrip() {
+  const [sA, sB] = G.glyphs, n = 160, pos = [], uv = [], idx = [];
+  const units = [0];   // сколько «квадратов» от начала полосы
+  for (let i = 1; i <= n; i++) {
+    const s0 = sA + (sB - sA) * (i - 1) / n, s1 = sA + (sB - sA) * i / n;
+    units.push(units[i - 1] + (s1 - s0) * G.length / (2 * panelHalf((s0 + s1) / 2) * 0.8));
   }
+  const k = Math.max(1, Math.floor(units[n])) / units[n];
+  for (const side of [1, -1]) {
+    const start = pos.length / 3;
+    for (let i = 0; i <= n; i++) {
+      const s = sA + (sB - sA) * i / n, p = panelHalf(s) * 0.8, z = (thick(s).tPanel + 0.0003) * side, y = G.y0 + s * G.length;
+      pos.push(-p, y, z, p, y, z);
+      const v = 1 - (units[i] * k) / CELLS;
+      uv.push(side > 0 ? 0 : 1, v, side > 0 ? 1 : 0, v);
+    }
+    for (let i = 0; i < n; i++) {
+      const q = start + i * 2;
+      if (side > 0) idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2);
+      else idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
   return g;
 }
 
 // ---------------------------------------------------------------- гарда
 
-/** Поперечина, головы зверей на концах, череп с грудной клеткой в центре, шип в клинок. */
-function guardParts() {
-  const out = [], gy = G.guardY;
-  // центральная муфта: снизу уже, к клинку расширяется (клинок «сидит» в ней)
-  const collar = new THREE.LatheGeometry([
-    [0.0, -0.03], [0.021, -0.03], [0.027, -0.022], [0.032, -0.008], [0.046, 0.012], [0.066, 0.025], [0.069, 0.031], [0.0, 0.031],
-  ].map(([r, y]) => new THREE.Vector2(r, y)), 8, Math.PI / 8);
-  collar.scale(1, 1, 0.34); collar.translate(0, gy, 0);
-  out.push(collar);
-  // поперечина: круглая, к концам чуть тоньше, с кольцами
-  for (const sx of [1, -1]) {
-    const bar = new THREE.CylinderGeometry(0.0115, 0.0145, 0.066, 18, 1);
-    bar.rotateZ(-sx * Math.PI / 2); bar.translate(sx * 0.062, gy, 0);
-    out.push(bar);
-    for (const x of [0.05, 0.084]) {
-      const ring = new THREE.TorusGeometry(0.0145 - (x - 0.03) * 0.05, 0.0032, 8, 22);
-      ring.rotateY(Math.PI / 2); ring.translate(sx * x, gy, 0);
-      out.push(ring);
-    }
-    out.push(...beastHead(sx, gy));
-  }
-  // шип, уходящий в чёрную середину клинка (по обе стороны)
+/** Контур пластины гарды (плоскость XY, центр — середина гарды): прямой верх под клинком с языком
+ *  вверх, боковые острия, снизу — вогнутые «крылья» и круглый выступ вокруг выпуклой середины. */
+function plateShape() {
+  const s = new THREE.Shape(), top = 0.02;
+  s.moveTo(-0.068, top);
+  s.lineTo(-0.012, top);
+  s.quadraticCurveTo(-0.0055, top + 0.02, 0, top + 0.056);         // язык вверх, в чёрную середину клинка
+  s.quadraticCurveTo(0.0055, top + 0.02, 0.012, top);
+  s.lineTo(0.068, top);
+  s.quadraticCurveTo(0.082, top - 0.002, 0.09, 0.004);              // правое остриё
+  s.quadraticCurveTo(0.07, -0.002, 0.05, -0.006);                   // вогнутое крыло
+  s.quadraticCurveTo(0.034, -0.008, 0.026, -0.016);
+  s.absarc(0, -0.016, 0.026, 0, -Math.PI, true);                    // круглый выступ вниз
+  s.quadraticCurveTo(-0.034, -0.008, -0.05, -0.006);
+  s.quadraticCurveTo(-0.07, -0.002, -0.09, 0.004);
+  s.quadraticCurveTo(-0.082, top - 0.002, -0.068, top);
+  return s;
+}
+
+/** Пластина гарды с фаской по краю и тонкий бортик по контуру на обеих сторонах. */
+function crossPlate() {
+  const depth = 0.014, shape = plateShape();
+  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: 0.0028, bevelSize: 0.0024, bevelSegments: 2, curveSegments: 24 });
+  g.translate(0, G.guardY, -depth / 2);
+  const out = [g];
+  // бортик: контур, сжатый к центру на 5 мм, — тонкая трубка на лицевой стороне
+  const pts = shape.getSpacedPoints(220);
+  const c = new THREE.Vector2(0, -0.004);
+  const inset = pts.map((p) => { const d = p.clone().sub(c), l = d.length(); return c.clone().add(d.multiplyScalar(Math.max(0, l - 0.0052) / l)); });
   for (const sz of [1, -1]) {
-    const spike = new THREE.ConeGeometry(0.0095, 0.07, 4, 1);
-    spike.rotateY(Math.PI / 4); spike.scale(1, 1, 0.35);
-    spike.translate(0, G.y0 + 0.035, sz * (G.thick / 2) * 0.72);
-    out.push(spike);
-    out.push(...skullAndRibs(sz, gy));
+    const curve = new THREE.CatmullRomCurve3(inset.map((p) => new THREE.Vector3(p.x, G.guardY + p.y, sz * (depth / 2 + 0.0028))), true);
+    out.push(new THREE.TubeGeometry(curve, 400, 0.00085, 6, true));
   }
   return out;
 }
 
-/** Голова зверя на конце поперечины: череп, вытянутая морда, рога назад-вверх, нижняя челюсть. */
-function beastHead(sx, gy) {
-  const parts = [], x0 = sx * 0.104, S = 1.25;
-  const head = new THREE.SphereGeometry(0.0145 * S, 16, 12); head.scale(1.05, 0.9, 0.85); head.translate(x0, gy + 0.002, 0);
-  const snout = new THREE.CylinderGeometry(0.0065 * S, 0.0105 * S, 0.026 * S, 12); snout.rotateZ(-sx * Math.PI / 2);
-  snout.rotateZ(sx * 0.18); snout.translate(x0 + sx * 0.019 * S, gy - 0.002, 0);
-  const nose = new THREE.SphereGeometry(0.0068 * S, 10, 8); nose.translate(x0 + sx * 0.032 * S, gy - 0.004, 0);
-  const jaw = new THREE.BoxGeometry(0.02 * S, 0.0045 * S, 0.012 * S); jaw.translate(x0 + sx * 0.016 * S, gy - 0.0115 * S, 0);
-  parts.push(head, snout, nose, jaw);
+function guardGold() {
+  const out = [...crossPlate()], gy = G.guardY;
+  // шейка между гардой и рукоятью
+  out.push(new THREE.LatheGeometry([[0, 0.056], [0.0165, 0.056], [0.0182, 0.0615], [0.0156, 0.067], [0.0175, 0.072], [0.0, 0.072]]
+    .map(([r, y]) => new THREE.Vector2(r, y)), 36));
+  // круглая выпуклая середина с двумя кольцами — с обеих сторон
   for (const sz of [1, -1]) {
-    // рог: изогнутая трубка, назад к центру и вверх
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(x0 - sx * 0.002, gy + 0.012, sz * 0.01),
-      new THREE.Vector3(x0 - sx * 0.014, gy + 0.024, sz * 0.015),
-      new THREE.Vector3(x0 - sx * 0.03, gy + 0.029, sz * 0.013),
-    ]);
-    const horn = new THREE.TubeGeometry(curve, 8, 0.0038, 6);
-    // кончик рога тоньше
-    const P = horn.attributes.position;
-    for (let i = 0; i < P.count; i++) {
-      const seg = Math.floor(i / 7) / 8, c = curve.getPoint(seg), k = 1 - 0.65 * seg;
-      P.setXYZ(i, c.x + (P.getX(i) - c.x) * k, c.y + (P.getY(i) - c.y) * k, c.z + (P.getZ(i) - c.z) * k);
-    }
-    const eye = new THREE.SphereGeometry(0.0038, 8, 6); eye.translate(x0 + sx * 0.01, gy + 0.007, sz * 0.0128);
-    parts.push(horn, eye);
+    const dome = new THREE.SphereGeometry(0.0175, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2);
+    dome.scale(1, 0.55, 1); dome.rotateX(sz * Math.PI / 2); dome.translate(0, gy - 0.009, sz * 0.0095);
+    const ring = new THREE.TorusGeometry(0.0195, 0.0021, 10, 40); ring.translate(0, gy - 0.009, sz * 0.0098);
+    const ring2 = new THREE.TorusGeometry(0.0115, 0.0012, 8, 32); ring2.translate(0, gy - 0.009, sz * (0.0095 + 0.0062));
+    out.push(dome, ring, ring2);
   }
-  return parts;
-}
-
-/** На каждой стороне гарды: череп (над поперечиной) и грудная клетка — рёбра дугами под ним. */
-function skullAndRibs(sz, gy) {
-  const parts = [], z0 = sz * 0.0135;
-  const skull = new THREE.SphereGeometry(0.0128, 18, 14); skull.scale(1.0, 1.05, 0.62); skull.translate(0, gy + 0.02, z0 + sz * 0.002);
-  const cheek = new THREE.SphereGeometry(0.0085, 12, 10); cheek.scale(1.05, 0.8, 0.6); cheek.translate(0, gy + 0.0105, z0 + sz * 0.0035);
-  parts.push(cheek);
-  const jaw = new THREE.BoxGeometry(0.0135, 0.007, 0.007); jaw.translate(0, gy + 0.0065, z0 + sz * 0.003);
-  parts.push(skull, jaw);
-  // позвоночник
-  const spine = new THREE.CylinderGeometry(0.0026, 0.0026, 0.038, 8); spine.translate(0, gy - 0.014, z0 + sz * 0.003);
-  parts.push(spine);
-  // рёбра: пары дуг, от позвоночника в стороны и вниз
-  for (let i = 0; i < 4; i++) {
-    const y = gy - 0.0005 - i * 0.0078, span = 0.021 - i * 0.0022;
-    for (const sx of [1, -1]) {
-      const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(sx * 0.003, y, z0 + sz * 0.0045),
-        new THREE.Vector3(sx * span * 0.6, y + 0.0005, z0 + sz * 0.0055),
-        new THREE.Vector3(sx * span, y - 0.006, z0 + sz * 0.0035),
-        new THREE.Vector3(sx * span * 0.85, y - 0.012, z0 + sz * 0.001),
-      ]);
-      parts.push(new THREE.TubeGeometry(curve, 10, 0.0021, 6));
-    }
-  }
-  return parts;
-}
-
-/** Глазницы черепа и ноздри зверей — тёмные вставки. */
-function skullSockets() {
-  const out = [], gy = G.guardY;
-  for (const sz of [1, -1]) for (const sx of [1, -1]) {
-    const e = new THREE.SphereGeometry(0.0039, 8, 6); e.scale(1, 0.9, 0.5);
-    e.translate(sx * 0.0048, gy + 0.0188, sz * (0.0135 + 0.0081));
-    out.push(e);
-  }
+  // перекладины: золотые кольца между чёрными сегментами, на конце — наконечник
   for (const sx of [1, -1]) {
-    const n = new THREE.SphereGeometry(0.0032, 6, 5); n.translate(sx * (0.104 + 0.04), gy - 0.005, 0); out.push(n);
+    for (const x of [0.082, 0.102, 0.122]) {
+      const r = new THREE.TorusGeometry(0.0128, 0.0026, 10, 28); r.rotateY(Math.PI / 2); r.translate(sx * x, gy, 0);
+      out.push(r);
+    }
+    out.push(finial(sx, 0.124, gy));
   }
   return out;
+}
+
+/** Чёрные сегменты перекладин (бочонки между кольцами). */
+function guardDark() {
+  const out = [], gy = G.guardY;
+  for (const sx of [1, -1]) for (const [a, b] of [[0.072, 0.082], [0.082, 0.102], [0.102, 0.122]]) {
+    const pts = [];
+    for (let k = 0; k <= 8; k++) { const t = k / 8; pts.push(new THREE.Vector2(0.0098 + 0.0018 * Math.sin(Math.PI * t), a + (b - a) * t)); }
+    const g = new THREE.LatheGeometry(pts, 24);
+    g.rotateZ(-Math.PI / 2); if (sx < 0) g.rotateZ(Math.PI);       // ось лепки (Y) → наружу по X
+    g.translate(0, gy, 0);
+    out.push(g);
+  }
+  return out;
+}
+
+/** Наконечник перекладины: воротник, венец, луковица и острие — от x0 наружу. */
+function finial(sx, x0, gy) {
+  const prof = [[0, 0], [0.012, 0], [0.014, 0.0035], [0.0124, 0.007], [0.0146, 0.011], [0.016, 0.016], [0.0146, 0.022],
+    [0.0097, 0.028], [0.0051, 0.035], [0.0014, 0.044], [0, 0.046]];
+  const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 28);
+  g.rotateZ(-Math.PI / 2); if (sx < 0) g.rotateZ(Math.PI);
+  g.translate(sx * x0, gy, 0);
+  return g;
 }
 
 // ---------------------------------------------------------------- рукоять и навершие
@@ -268,16 +275,12 @@ const RINGS = [
   [-0.084, 'ring'], [-0.112, 'ring'], [-0.14, 'ring'], [-0.168, 'band'], [-0.198, 'ring'], [-0.226, 'ring'],
 ];
 
-/** Чёрные сегменты: каждый слегка выпуклый (бочонок) между кольцами. */
 function gripCore() {
   const out = [], ys = RINGS.map((r) => r[0]);
   for (let i = 0; i < ys.length - 1; i++) {
     const a = ys[i], b = ys[i + 1], pts = [];
-    for (let k = 0; k <= 8; k++) {
-      const t = k / 8, y = a + (b - a) * t;
-      pts.push(new THREE.Vector2(0.0148 + 0.0022 * Math.sin(Math.PI * t), y));
-    }
-    out.push(new THREE.LatheGeometry(pts.reverse(), 20));
+    for (let k = 0; k <= 10; k++) { const t = k / 10; pts.push(new THREE.Vector2(0.0148 + 0.0022 * Math.sin(Math.PI * t), a + (b - a) * t)); }
+    out.push(new THREE.LatheGeometry(pts.reverse(), 28));
   }
   return out;
 }
@@ -286,17 +289,18 @@ function gripRings() {
   const out = [];
   for (const [y, kind] of RINGS) {
     if (kind === 'ring') {
-      const r = new THREE.TorusGeometry(0.0168, 0.0032, 8, 24); r.rotateX(Math.PI / 2); r.translate(0, y, 0);
+      const r = new THREE.TorusGeometry(0.0168, 0.0032, 12, 36); r.rotateX(Math.PI / 2); r.translate(0, y, 0);
       out.push(r);
     } else {
-      // поясок: высокое кольцо с выпуклыми бусинами по кругу
+      // поясок: высокое кольцо с острыми гранями и бусинами по кругу
       const band = new THREE.LatheGeometry([
-        [0.0, -0.011], [0.0172, -0.011], [0.0196, -0.0085], [0.0196, 0.0085], [0.0172, 0.011], [0.0, 0.011],
-      ].map(([rr, yy]) => new THREE.Vector2(rr, y + yy)), 24);
+        [0.0, -0.011], [0.0172, -0.011], [0.0198, -0.0088], [0.0198, -0.0072], [0.0186, -0.006], [0.0186, 0.006],
+        [0.0198, 0.0072], [0.0198, 0.0088], [0.0172, 0.011], [0.0, 0.011],
+      ].map(([rr, yy]) => new THREE.Vector2(rr, y + yy)), 36);
       out.push(band);
       for (let k = 0; k < 8; k++) {
-        const a = (k / 8) * Math.PI * 2, bead = new THREE.SphereGeometry(0.0042, 8, 6);
-        bead.scale(1, 1.4, 1); bead.translate(Math.cos(a) * 0.0196, y, Math.sin(a) * 0.0196);
+        const a = (k / 8) * Math.PI * 2, bead = new THREE.SphereGeometry(0.0036, 12, 8);
+        bead.scale(1, 1.3, 1); bead.translate(Math.cos(a) * 0.0188, y, Math.sin(a) * 0.0188);
         out.push(bead);
       }
     }
@@ -310,19 +314,39 @@ function pommel() {
   const g = new THREE.LatheGeometry([   // точки снизу вверх — нормали наружу
     [0.0, y - 0.078], [0.0015, y - 0.076], [0.006, y - 0.064], [0.012, y - 0.054], [0.02, y - 0.044], [0.026, y - 0.034],
     [0.027, y - 0.024], [0.022, y - 0.012], [0.018, y - 0.004], [0.021, y + 0.004], [0.019, y + 0.012], [0.0, y + 0.012],
-  ].map(([r, yy]) => new THREE.Vector2(r, yy)), 28);
+  ].map(([r, yy]) => new THREE.Vector2(r, yy)), 36);
   const parts = [g];
-  // венец: зубцы по кругу на луковице
   for (let k = 0; k < 8; k++) {
     const a = (k / 8) * Math.PI * 2, tooth = new THREE.ConeGeometry(0.0045, 0.012, 4);
     tooth.translate(0, y - 0.009, 0);
     tooth.rotateY(a); tooth.translate(Math.cos(a) * 0.0235, 0, Math.sin(a) * 0.0235);
     parts.push(tooth);
   }
-  return mergeGeometries(parts.map((p) => p.index ? p.toNonIndexed() : p), false);
+  return mergeGeometries(parts.map((p) => (p.index ? p.toNonIndexed() : p)), false);
 }
 
-// ---------------------------------------------------------------- UV по проекции
+// ---------------------------------------------------------------- служебное
+
+/** Нормали без сглаживания между полосами сечения: каждая полоса гладкая вдоль клинка, грани между полосами чёткие. */
+function sharpNormals(g) {
+  const ng = g.toNonIndexed();
+  ng.clearGroups();
+  for (const gr of g.groups) ng.addGroup(gr.start, gr.count, gr.materialIndex);
+  ng.computeVertexNormals();
+  const P = ng.attributes.position, N = ng.attributes.normal, acc = new Map();
+  // полоса вершины = номер треугольника / треугольников в полосе (полосы идут подряд, по 2n треугольников)
+  const strip = (i) => Math.floor(i / 3 / 400);
+  for (let i = 0; i < P.count; i++) {
+    const k = `${strip(i)}|${P.getX(i).toFixed(5)}|${P.getY(i).toFixed(5)}|${P.getZ(i).toFixed(5)}`;
+    const e = acc.get(k) || [0, 0, 0, []];
+    e[0] += N.getX(i); e[1] += N.getY(i); e[2] += N.getZ(i); e[3].push(i); acc.set(k, e);
+  }
+  for (const [, [x, y, z, list]] of acc) {
+    const l = Math.hypot(x, y, z) || 1;
+    for (const i of list) N.setXYZ(i, x / l, y / l, z / l);
+  }
+  return ng;
+}
 
 /** UV из координат по главной оси нормали (кубическая проекция): текстура ложится без растяжек. */
 function boxUV(g, scale) {
@@ -340,7 +364,7 @@ function boxUV(g, scale) {
   return g;
 }
 
-/** Отражения для латуни: нейтрально-серое небо, тёплый мягкий горизонт, тёмная земля и солнце. */
+/** Отражения для золота: нейтрально-серое небо, тёплый мягкий горизонт, тёмная земля и солнце. */
 function neutralEnvironment(renderer, sunDir = [-0.45, 0.75, 0.5]) {
   const scene = new THREE.Scene();
   const geo = new THREE.SphereGeometry(10, 48, 24);
