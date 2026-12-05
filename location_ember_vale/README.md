@@ -24,7 +24,16 @@ python cave.py           # пещера (SDF + marching cubes), стыковка
 python build_blend.py    # сцена -> blender/ember_vale_stage2.blend
 python checks.py ../blender/ember_vale_stage2.blend ../reports/stage2_checks.md
 python render_views.py ../blender/ember_vale_stage2.blend ../renders/stage2   # вид сверху + кадры
+# этап 3 — крупные объекты и ориентиры поверх сцены этапа 2
+python build_stage3.py   # скалы (s3_rocks), постройки (s3_architecture), ориентиры (s3_landmarks), пещера (s3_cave)
+python checks_s3.py ../blender/ember_vale_stage3.blend ../reports/stage3_checks.md
+python render_views.py ../blender/ember_vale_stage3.blend ../renders/stage3
 ```
+
+### Параметры этапа 3
+- Высота Арки Звёздной Чаши — `LANDMARK_ARCH[2]` в `layout.py` (сейчас 38 м); опоры, свод и парящая Чаша пересчитываются от неё.
+- Скалы и натёки — инстансы небольшого набора (`Kit_Rocks_Source`, `Kit_Cave_Source`), у каждого типа своя выпуклая коллизия.
+- Парящие объекты помечены суффиксом `_Float` (свойство `float_anim` — подсказка движку для анимации).
 
 Зависимости: `numpy`, `scipy`, `scikit-image`, `Pillow`, `bpy` (pip-пакет Blender 5.3).
 

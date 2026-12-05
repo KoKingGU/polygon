@@ -44,6 +44,9 @@ def shots():
     s['09_mesa_arena_gate'] = (-8, 172, None, 30, 300, 55, 0.0, 24, 24)
     s['10_grove_clearing'] = (90, 100, None, 140, 150, 24, 0.0, 24, 24)
     s['11_falls_close'] = (-226, 190, None, -252, 224, 32, 0.0, 24, 22)
+    s['12_arch_starbowl'] = (4, 176, None, -10, 214, 60, 0.0, 24, 18)
+    s['13_gate_pass'] = (46.5, 348, None, 48.6, 382, 58, 0.0, 24, 24)
+    s['14_bridge_canyon'] = (-66, 34, None, -100, 55, 7, 0.0, 24, 24)
     return s
 
 
