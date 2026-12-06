@@ -19,6 +19,7 @@ import { CameraRig } from './engine/camera_rig.js';
 import { buildZones } from './engine/zones.js';
 import { createPost } from './engine/post.js';
 import { buildEmberVale } from './engine/ember_vale.js';
+import { createFade, arrivalFromUrl, createPortals } from './engine/travel.js';
 
 const V = window.GAME_VERSION && !window.GAME_VERSION.startsWith('__') ? window.GAME_VERSION : 'dev';
 const bust = (url) => (V === 'dev' ? url : `${url}?v=${encodeURIComponent(V)}`);
@@ -31,6 +32,7 @@ const ui = {
 
 async function start() {
   ui.version.textContent = `Polygon · ${V}`;
+  const fade = createFade(ui.loading); // после перехода из другой локации — чёрный экран, пока грузится
   const qName = new URLSearchParams(location.search).get('quality') ?? 'normal';
   const quality = CONFIG.graphics[qName] ?? CONFIG.graphics.normal;
 
@@ -60,6 +62,9 @@ async function start() {
     zonesReady,
     buildSword(renderer, bust, { sunDirection: vale ? vale.sunDirection : L.sunDirection }).catch((e) => { console.warn('Меч не загрузился, будет простой', e); return null; }),
   ]);
+  // пришли через проход из другой локации — появляемся у него
+  const arrival = arrivalFromUrl(zones.arrivals);
+  if (arrival) spawn = arrival.pos;
   // в долине список препятствий живой (меняется по мере движения героя) — берём его как есть
   const obstacles = vale ? zones.boxes : boxes;
   if (!vale) boxes.push(...zones.boxes);
@@ -76,10 +81,13 @@ async function start() {
   const swordEnvMats = [];
   blade?.group.traverse((o) => { if (o.material?.envMap) { o.material.userData.envBase = o.material.envMapIntensity; swordEnvMats.push(o.material); } });
   const player = new PlayerLogic(CONFIG.player, spawn, view.animLengths(), view.rootMotion);
+  if (arrival) player.facing = arrival.facing;
+  const portals = createPortals(zones.portals, fade);
   const marker = createTargetMarker(); // кружок под целью удара
   scene.add(marker);
 
   const rig = new CameraRig(CONFIG.camera, window.innerWidth / window.innerHeight);
+  if (arrival) rig.yaw = arrival.facing + Math.PI; // камера — за спиной
   rig.setWorld(zones.cameraClip, zones.cameraGround ?? ((x, z) => zones.groundHeight(x, z, 99))); // камера не лезет в скалы
   if (vale) { rig.camera.far = 3000; rig.camera.updateProjectionMatrix(); } // долина — 1 км, видно далеко
   const input = new Input(window);
@@ -99,6 +107,7 @@ async function start() {
 
   if (new URLSearchParams(location.search).has('debug')) window.game = { player, view, rig, enemies, scene, renderer, boxes, zones, trail, sparks, audio }; // для отладки в консоли
   ui.loading.remove();
+  fade.show();
   const clock = new THREE.Clock();
   let frames = 0, fpsTime = 0;
 
@@ -118,6 +127,7 @@ async function start() {
       aimAtCamera: true,
     }, { boxes: obstacles, enemies, groundHeight: zones.groundHeight });
     for (const e of hits) hitDummy(e, player.pos.x, player.pos.z);
+    portals.check(player.pos); // зашёл в проход — переход в другую локацию
     updateDummies(enemies, dt);
     zones.update(dt, { player, camera: rig.camera });
     updateTargetMarker(marker, player.target);

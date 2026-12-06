@@ -380,6 +380,11 @@ export async function buildEmberVale(renderer, bust = (u) => u, quality = {}) {
   const markers = Object.fromEntries(level.markers.map((m) => [m.name, m]));
   const sp = markers.Spawn_Player?.position ?? [0, 50, 0];
   const spawn = [sp[0], support(sp[0], sp[2], sp[1] + 1) ?? sp[1], sp[2]];
+  // Перевальные ворота: проход обратно в наш мир (к воротам в руинах); прибытие — в 8 м перед ними,
+  // лицом к долине (+Z)
+  const gate = markers.Exit_PassGate?.position;
+  const portals = gate ? [{ id: 'pass_gate', to: 'world', arrive: 'ruins_gate', x: gate[0], z: gate[2], r: markers.Exit_PassGate.radius ?? 3 }] : [];
+  const arrivals = gate ? { pass_gate: { pos: [gate[0], support(gate[0], gate[2] + 8, gate[1] + 3) ?? gate[1], gate[2] + 8], facing: 0 } } : {};
 
   // ---------------------------------------------------------------- кадр
   let outdoor = 1, lastUpd = new THREE.Vector3(1e9, 0, 0), t = 0;
@@ -412,7 +417,7 @@ export async function buildEmberVale(renderer, bust = (u) => u, quality = {}) {
     sunDirection: level.sun.direction_to_sun,
     bloom: { strength: 0.28, radius: 0.4, threshold: 1.6, resolution: 0.5 },
     world: {
-      boxes, groundHeight, cameraClip, cameraGround, ownsSun: true,
+      boxes, groundHeight, cameraClip, cameraGround, ownsSun: true, portals, arrivals,
       shadowFocus: () => null,
       light: () => level.ambient.cave_factor + (1 - level.ambient.cave_factor) * outdoor,
       update,

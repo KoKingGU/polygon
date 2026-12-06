@@ -215,7 +215,41 @@ export async function buildRuins(scene, z, makeBox, bust, renderer) {
     updaters.push(fire.update);
   }
 
-  return { boxes, walk, update: (dt, ctx) => { for (const u of updaters) u(dt, ctx); } };
+  // ---------- ворота-проход в другую локацию (z.gate: at, dir — куда ведёт проход, width, height, to) ----------
+  // Две колонны с иероглифами и камень сверху; пройти между колоннами — переход (portals → travel.js).
+  const portals = [], arrivals = {};
+  if (z.gate) {
+    const gt = z.gate, grnd = seeded(gt.seed ?? 77);                 // своё зерно — остальные руины не меняются
+    const [gx, gz] = gt.at, dl = Math.hypot(...gt.dir), dx = gt.dir[0] / dl, dz = gt.dir[1] / dl;
+    const px = -dz, pz = dx;                                          // поперёк прохода
+    const GW = gt.width ?? 4.6, GH = gt.height ?? 5.4, CW = 1.3, CD = 0.62;
+    const yaw = Math.atan2(dx, dz);
+    for (const side of [-1, 1]) {
+      const v = side < 0 ? 0 : 2;
+      const panel = new THREE.MeshStandardMaterial({ map: T[`stele${v}`], normalMap: T[`stele${v}N`], normalScale: new THREE.Vector2(1.5, 1.5), roughness: 0.9 });
+      const m = new THREE.Mesh(steleGeometry(CW, GH + 0.35, CD, null, grnd), [panel, stoneMat]);
+      const x = gx + px * side * (GW / 2 + CW / 2), zz = gz + pz * side * (GW / 2 + CW / 2);
+      m.position.set(x, -0.35, zz);
+      m.rotation.y = yaw;                                             // иероглифы — к тропе (с обеих сторон)
+      m.castShadow = m.receiveShadow = true;
+      group.add(m);
+      m.updateMatrix();
+      const hw = CW / 2 + 0.07, hd = CD / 2 + 0.07, pts = [];
+      for (const [qx, qz] of [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]]) {
+        const q = new THREE.Vector3(qx, 1, qz).applyMatrix4(m.matrix); pts.push([q.x, q.z]);
+      }
+      solid(pts);
+    }
+    const lintel = blockGeometry(GW + CW * 2 + 0.5, 0.8, CD + 0.25, N, grnd);
+    lintel.applyMatrix4(new THREE.Matrix4().makeRotationY(-Math.atan2(pz, px)).setPosition(gx, GH + 0.4, gz));
+    const lm = new THREE.Mesh(lintel, stoneMat);
+    lm.castShadow = lm.receiveShadow = true; group.add(lm);
+    // проход: прямоугольник между колоннами; прибытие сюда — в 5 м перед воротами, лицом от них
+    portals.push({ id: gt.id ?? 'ruins_gate', to: gt.to, arrive: gt.arrive, x: gx, z: gz, ax: dx, az: dz, halfW: GW / 2 - 0.1, halfD: 0.5 });
+    arrivals[gt.id ?? 'ruins_gate'] = { pos: [gx - dx * 5, 0, gz - dz * 5], facing: Math.atan2(-dx, -dz) };
+  }
+
+  return { boxes, walk, portals, arrivals, update: (dt, ctx) => { for (const u of updaters) u(dt, ctx); } };
 }
 
 // ================= земля =================

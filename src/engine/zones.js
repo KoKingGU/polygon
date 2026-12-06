@@ -13,16 +13,18 @@ import { createGroundHeight } from './ground_height.js';
 /**
  * Строит локации. Возвращает { boxes — столкновения, groundHeight(x, z, maxY) — высота под ногами,
  * cameraClip(x, y, z) — может ли там быть камера, shadowFocus(pos) — где держать тени,
- * light() — насколько светло вокруг героя (0 — пещера, 1 — снаружи), update(dt, ctx) — анимация }.
+ * light() — насколько светло вокруг героя (0 — пещера, 1 — снаружи), update(dt, ctx) — анимация,
+ * portals — проходы в другие локации, arrivals — где появиться, придя через проход (см. travel.js) }.
  * bust — добавляет к адресу файла метку версии; renderer — нужен для частиц и качества текстур.
  */
 export async function buildZones(scene, zones = [], makeBox, bust = (u) => u, renderer = null) {
-  const boxes = [], updaters = [], walk = [], grounds = [], clips = [], focus = [], lights = [];
+  const boxes = [], updaters = [], walk = [], grounds = [], clips = [], focus = [], lights = [], portals = [], arrivals = {};
   for (const z of zones) {
     if (z.type === 'forest') scene.add(forestGround(z));
     else if (z.type === 'ruins') {
       const r = await buildRuins(scene, z, makeBox, bust, renderer);
       boxes.push(...r.boxes); walk.push(...(r.walk ?? [])); updaters.push(r.update);
+      portals.push(...(r.portals ?? [])); Object.assign(arrivals, r.arrivals ?? {});
     } else if (z.type === 'wildwood') {
       const f = await buildForest(scene, z, bust, renderer, (x, zz) => { for (const g of grounds) { const h = g(x, zz); if (h !== null) return h; } return null; });
       boxes.push(...f.boxes); updaters.push(f.update);
@@ -33,7 +35,7 @@ export async function buildZones(scene, zones = [], makeBox, bust = (u) => u, re
     } else console.warn('Неизвестный тип локации', z);
   }
   return {
-    boxes,
+    boxes, portals, arrivals,
     groundHeight: createGroundHeight(walk, grounds),
     cameraClip: clips.length ? (x, y, z) => clips.every((f) => f(x, y, z)) : null,
     shadowFocus: (p) => { for (const f of focus) { const r = f(p); if (r) return r; } return null; },

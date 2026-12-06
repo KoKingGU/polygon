@@ -23,6 +23,7 @@
       "id": "ruins", "type": "ruins", "center": [0, -32], "size": [110, 110], "seed": 5,
       "path": [[0, 24], [1, 8], [0, -10], [0, -32], [0, -50], [-5, -68], [-3, -88]], "pathWidth": 4.5, "tile": 5,
       "ring": { "pos": [0, -32], "radius": 4.5 },
+      "gate": { "id": "ruins_gate", "at": [-3.2, -84], "dir": [-0.08, -1], "width": 4.6, "height": 5.4, "to": "vale", "arrive": "pass_gate" },
       "columns": { "count": 7, "radius": 11.5, "height": [6.5, 8], "width": [2.2, 2.6] },
       "brazier": [6.8, -27],
       "walls": [
