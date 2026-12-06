@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { makePolygon, pushOutOfBox } from '../core/collision.js';
 import { loadValeStyle } from './vale_style.js';
-import { createValeTrees, NEAR as TREE_NEAR } from './vale_trees.js';
+import { createValeTrees } from './vale_trees.js';
 
 const DIR = 'assets/ember_vale/';
 const HEAD = 1.85;      // сколько нужно места над полом, м
@@ -112,7 +112,7 @@ export async function buildEmberVale(renderer, bust = (u) => u, quality = {}, ou
   const style = raw || !ours ? null : await loadValeStyle(renderer, bust);
   // пышные кроны (пучки листьев, как в нашем лесу) — вместе с нашим стилем
   const trees = style ? await createValeTrees(renderer, bust, level.sun.direction_to_sun) : null;
-  if (trees) scene.add(trees.mesh);
+  if (trees) for (const l of Object.values(trees.layers)) scene.add(l.mesh);
   const styled = new Set();
   const paint = (m, opts) => {
     if (!style || styled.has(m) || m.userData?.engine_hint === 'water' || m.userData?.engine_hint === 'waterfall') return;
@@ -169,9 +169,10 @@ export async function buildEmberVale(renderer, bust = (u) => u, quality = {}, ou
   const F = new Float32Array(instBuf), CH = level.instances.chunk, kits = [];
   // деревья с пышной кроной: вблизи — ствол без угловатой кроны (свой материал) + пучки листьев
   const trunkMats = new Map();
-  const trunkOnly = (m) => {
-    if (!trunkMats.has(m)) { const c = m.clone(); style.painted(c, { rockTex: 'stone', wind: true, trunkOnly: true }); trunkMats.set(m, c); }
-    return trunkMats.get(m);
+  const trunkOnly = (m, near) => {
+    const key = m.uuid + near;
+    if (!trunkMats.has(key)) { const c = m.clone(); style.painted(c, { rockTex: 'stone', wind: true, trunkOnly: true, near }); trunkMats.set(key, c); }
+    return trunkMats.get(key);
   };
   let seedN = 1;
   const m4 = new THREE.Matrix4(), pp = new THREE.Vector3(), qq = new THREE.Quaternion(), ss = new THREE.Vector3();
@@ -179,13 +180,16 @@ export async function buildEmberVale(renderer, bust = (u) => u, quality = {}, ou
     const rule = level.instances.rules[e.category];
     let levels = e.lods.map((n) => parts[n]).filter(Boolean);
     if (!levels.length || !e.count) continue;
-    let dist2 = rule.lod.slice(0, levels.length - 1).map((d) => d * d), clusters = null;
-    if (trees && e.category === 'tree' && !/Lumen/.test(e.lods[0]) && levels.length >= 3) {
-      clusters = trees.analyze(levels[0].map((p) => p.geometry), seedN++ * 7919);
+    let dist2 = rule.lod.slice(0, levels.length - 1).map((d) => d * d), clusters = null, layer = null;
+    if (trees && (e.category === 'tree' || e.category === 'bush') && !/Lumen/.test(e.lods[0]) && levels.length >= 2) {
+      layer = trees.layers[e.category];
+      clusters = layer.analyze(levels[0].map((p) => p.geometry), seedN++ * 7919);
       if (clusters.length) {
-        levels = [levels[0].map((p) => ({ geometry: p.geometry, material: trunkOnly(p.material) })), levels[1], levels[2]];
-        dist2 = [TREE_NEAR * TREE_NEAR, rule.lod[1] * rule.lod[1]];
-      } else clusters = null;
+        // вблизи — нулевой уровень без кроны + пучки; дальше — как в выгрузке
+        const far = rule.lod[1] ?? rule.lod[0] * 3;
+        levels = [levels[0].map((p) => ({ geometry: p.geometry, material: trunkOnly(p.material, layer.near) })), ...levels.slice(1)];
+        dist2 = [layer.near * layer.near, ...(levels.length > 2 ? [far * far] : [])];
+      } else { clusters = null; layer = null; }
     }
     const n = e.count, mats = new Float32Array(n * 16), pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
@@ -201,10 +205,10 @@ export async function buildEmberVale(renderer, bust = (u) => u, quality = {}, ou
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       scene.add(im); return im;
     }));
-    kits.push({ e, rule, ims, mats, pos, dist2, clusters, cull2: rule.cull * rule.cull });
+    kits.push({ e, rule, ims, mats, pos, dist2, clusters, layer, cull2: rule.cull * rule.cull });
   }
   function updateInstances(c) {
-    trees?.begin();
+    if (trees) for (const l of Object.values(trees.layers)) l.begin();
     for (const k of kits) {
       const cnt = k.ims.map(() => 0);
       for (const [cx, cz, start, count] of k.e.chunks) {
@@ -219,12 +223,12 @@ export async function buildEmberVale(renderer, bust = (u) => u, quality = {}, ou
           const slot = cnt[L]++;
           const src = k.mats.subarray(i * 16, i * 16 + 16);
           for (const im of k.ims[L]) im.instanceMatrix.array.set(src, slot * 16);
-          if (L === 0 && k.clusters) trees.add(k.mats, i * 16, k.clusters);
+          if (L === 0 && k.clusters) k.layer.add(k.mats, i * 16, k.clusters);
         }
       }
       k.ims.forEach((lv, L) => lv.forEach((im) => { im.count = cnt[L]; im.instanceMatrix.needsUpdate = true; }));
     }
-    trees?.end();
+    if (trees) for (const l of Object.values(trees.layers)) l.end();
   }
 
   // ---------------------------------------------------------------- фонари: светят 8 ближайших

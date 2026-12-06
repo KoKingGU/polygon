@@ -2,14 +2,20 @@
 // (карточки листьев внутри шара, мягкий свет «шаром», листва светится на просвет, качается от ветра).
 // Стволы и ветки — из выгрузки; угловатая крона вблизи скрыта, вместо неё — пучки. Где стоят пучки
 // и какого они цвета, берётся из самой кроны в выгрузке (клетки по 1.7 м, где были листья).
-// Вдали (дальше NEAR) — прежние простые кроны: так кадр не перегружается.
+// Кусты — так же, клетки мельче. Вдали (дальше NEAR) — прежние простые кроны: так кадр не перегружается;
+// на границе одно плавно сменяется другим (точками на экране, без скачка).
 
 import * as THREE from 'three';
 import { clusterGeometry, foliageMaterial } from './forest.js';
 
-export const NEAR = 110;          // ближе — пучки листьев, дальше — кроны из выгрузки, м
-const CELL = 1.7;                 // клетка, по которой крона делится на пучки, м
-const MAX = 20000;                // пучков в кадре не больше
+export const NEAR = { tree: 110, bush: 70 };   // ближе — пучки листьев, дальше — кроны из выгрузки, м
+export const BAND = 18;           // на последних BAND м крона из выгрузки плавно сменяется пучками (точками)
+const CELL = { tree: 1.7, bush: 0.75 };          // клетка, по которой крона делится на пучки, м
+const MAX = { tree: 20000, bush: 8000 };          // пучков в кадре не больше
+
+/** Плавная смена (одна и та же сетка точек на экране — у пучков и у кроны дополняют друг друга). */
+export const DITHER_GLSL = `
+  float valeIgn( vec2 p ) { return fract( 52.9829189 * fract( dot( p, vec2( 0.06711056, 0.00583715 ) ) ) ); }`;
 
 /** Лист как в нашем лесу, но серый (оттенок задаёт цвет пучка): из assets/textures/forest/leaves_green.png. */
 async function neutralLeaves(renderer, bust) {
@@ -44,15 +50,41 @@ export function isLeafColor(r, g, b) {
 export async function createValeTrees(renderer, bust, sunDirection) {
   const time = { value: 0 }, sunView = { value: new THREE.Vector3(0, 1, 0) };
   const sunDir = new THREE.Vector3(...sunDirection).normalize();
-  const mat = foliageMaterial(await neutralLeaves(renderer, bust), time, sunView);
-  const mesh = new THREE.InstancedMesh(clusterGeometry(), mat, MAX);
+  const leaves = await neutralLeaves(renderer, bust);
+  const geo = clusterGeometry();
+  const layers = {};
+  for (const kind of ['tree', 'bush']) layers[kind] = makeLayer(kind);
+  return {
+    layers,
+    update(dt, camera) {
+      time.value += dt;
+      if (camera) sunView.value.copy(sunDir).transformDirection(camera.matrixWorldInverse);
+    },
+  };
+
+  /** Слой пучков (деревья или кусты): своя дальность и размер клетки. */
+  function makeLayer(kind) {
+  const near = NEAR[kind], cellSize = CELL[kind];
+  const mat = foliageMaterial(leaves, time, sunView);
+  const baseCompile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh, r) => {
+    baseCompile(sh, r);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vFolW;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvFolW = ( modelMatrix * instanceMatrix * vec4( transformed, 1.0 ) ).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFolW;' + DITHER_GLSL)
+      .replace('void main() {', `void main() {
+        // у границы дальности пучки проявляются точками (там же точками исчезает крона из выгрузки)
+        if ( valeIgn( gl_FragCoord.xy ) < smoothstep( ${(near - BAND).toFixed(1)}, ${near.toFixed(1)}, length( vFolW - cameraPosition ) ) ) discard;`);
+  };
+  mat.customProgramCacheKey = () => `vale-foliage-${near}`;
+  const mesh = new THREE.InstancedMesh(geo, mat, MAX[kind]);
   mesh.count = 0;
   mesh.frustumCulled = false;
   mesh.castShadow = false;          // тень даёт крона из выгрузки (её форма почти та же)
   mesh.receiveShadow = true;
   mesh.setColorAt(0, new THREE.Color(1, 1, 1));
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mesh.name = 'ValeFoliage';
+  mesh.name = `ValeFoliage_${kind}`;
 
   /**
    * Пучки одного вида дерева (по сетке его кроны): [{ m — матрица пучка в осях дерева, c — цвет }].
@@ -73,7 +105,7 @@ export async function createValeTrees(renderer, bust, sunDirection) {
         a.fromBufferAttribute(P, i0); b.fromBufferAttribute(P, i1); c.fromBufferAttribute(P, i2);
         const w = e1.subVectors(b, a).cross(e2.subVectors(c, a)).length() * 0.5 + 1e-4;
         const x = (a.x + b.x + c.x) / 3, y = (a.y + b.y + c.y) / 3, z = (a.z + b.z + c.z) / 3;
-        const key = `${Math.floor(x / CELL)}|${Math.floor(y / CELL)}|${Math.floor(z / CELL)}`;
+        const key = `${Math.floor(x / cellSize)}|${Math.floor(y / cellSize)}|${Math.floor(z / cellSize)}`;
         let k = cells.get(key);
         if (!k) cells.set(key, k = { x: 0, y: 0, z: 0, w: 0, r: 0, g: 0, b: 0 });
         k.x += x * w; k.y += y * w; k.z += z * w; k.w += w; k.r += cr * w; k.g += cg * w; k.b += cb * w;
@@ -85,13 +117,13 @@ export async function createValeTrees(renderer, bust, sunDirection) {
     let s = seed >>> 0;
     const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
     const out = [], p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
-    const minW = 0.12 * CELL * CELL;
+    const minW = 0.12 * cellSize * cellSize;
     for (const k of cells.values()) {
       if (k.w < minW) continue;
       p.set(k.x / k.w, k.y / k.w, k.z / k.w);
-      p.lerp(ctr, 0.35 / Math.max(0.5, p.distanceTo(ctr)));                 // чуть внутрь кроны
+      p.lerp(ctr, Math.min(0.9, (0.2 * cellSize) / Math.max(0.3, p.distanceTo(ctr))));   // чуть внутрь кроны
       q.setFromEuler(new THREE.Euler(0, rnd() * 6.28, (rnd() - 0.5) * 0.3));
-      const S = CELL * (1.0 + rnd() * 0.25);
+      const S = cellSize * (1.0 + rnd() * 0.25);
       out.push({
         m: new THREE.Matrix4().compose(p, q, sc.set(S * (0.95 + rnd() * 0.2), S * (0.75 + rnd() * 0.15), S * (0.95 + rnd() * 0.2))),
         c: new THREE.Color(k.r / k.w, k.g / k.w, k.b / k.w).multiplyScalar(0.95 + rnd() * 0.15),
@@ -104,12 +136,12 @@ export async function createValeTrees(renderer, bust, sunDirection) {
   let n = 0;
   const wm = new THREE.Matrix4(), tm = new THREE.Matrix4();
   return {
-    mesh, analyze,
+    mesh, analyze, near,
     begin() { n = 0; },
     add(treeMatrixArray, offset, clusters) {
       tm.fromArray(treeMatrixArray, offset);
       for (const k of clusters) {
-        if (n >= MAX) return;
+        if (n >= MAX[kind]) return;
         wm.multiplyMatrices(tm, k.m);
         mesh.setMatrixAt(n, wm);
         mesh.setColorAt(n, k.c);
@@ -121,9 +153,6 @@ export async function createValeTrees(renderer, bust, sunDirection) {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     },
-    update(dt, camera) {
-      time.value += dt;
-      if (camera) sunView.value.copy(sunDir).transformDirection(camera.matrixWorldInverse);
-    },
   };
+  }
 }
