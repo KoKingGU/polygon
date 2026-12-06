@@ -131,7 +131,7 @@ export async function loadValeStyle(renderer, bust) {
    * Предметы с цветом в вершинах: серое — камень (rockTex: 'rock' — пещерный, 'stone' — светлый камень руин),
    * тёмное бурое — кора/дерево, яркое — листва. wind — качаться от ветра (наборы растений).
    */
-  function painted(mat, { rockTex = 'stone', wind = false, strength = 1, leaf = true } = {}) {
+  function painted(mat, { rockTex = 'stone', wind = false, strength = 1, leaf = true, trunkOnly = false } = {}) {
     const rockT = rockTex === 'rock' ? 'tRock' : 'tStone', rockM = rockTex === 'rock' ? 'uMean.z' : 'uMean.w';
     mat.onBeforeCompile = (sh) => {
       common(sh);
@@ -166,7 +166,9 @@ export async function loadValeStyle(renderer, bust) {
           vec3 bs = sqrt( max( base, vec3( 0.0 ) ) );
           float smx = max( bs.r, max( bs.g, bs.b ) ), smn = min( bs.r, min( bs.g, bs.b ) );
           float sat = ( smx - smn ) / max( smx, 1e-3 ), lum = vLum( base );
-          float wLeaf = ${leaf ? '1.0' : '0.0'} * smoothstep( 0.38, 0.6, sat ) * smoothstep( 0.04, 0.12, mx );
+          float brown = ( base.r >= base.g && base.g >= base.b && mx < 0.2 ) ? 1.0 : 0.0;   // тёмное бурое — кора
+          float wLeaf = ${leaf ? '1.0' : '0.0'} * smoothstep( 0.38, 0.6, sat ) * smoothstep( 0.04, 0.12, mx ) * ( 1.0 - brown );
+          ${trunkOnly ? 'if ( sat > 0.49 && mx > 0.08 && brown < 0.5 ) discard;   // только ствол и ветки: крону дают пучки листьев' : ''}
           float wWood = ( 1.0 - wLeaf ) * smoothstep( 0.03, 0.08, base.r - base.b ) * ( 1.0 - smoothstep( 0.25, 0.45, lum ) );
           float wStone = max( 0.0, 1.0 - wLeaf - wWood );
           float lS = triL( ${rockT}, vWPos, pw, 0.16, ${rockM} );
@@ -184,7 +186,7 @@ export async function loadValeStyle(renderer, bust) {
             normal = normalize( ( viewMatrix * vec4( nW, 0.0 ) ).xyz ) * faceDirection;
           }`);
     };
-    mat.customProgramCacheKey = () => `vale-painted-${rockTex}-${wind ? 1 : 0}-${strength}-${leaf ? 1 : 0}`;
+    mat.customProgramCacheKey = () => `vale-painted-${rockTex}-${wind ? 1 : 0}-${strength}-${leaf ? 1 : 0}-${trunkOnly ? 1 : 0}`;
     mat.needsUpdate = true;
   }
 

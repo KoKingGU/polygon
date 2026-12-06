@@ -281,7 +281,7 @@ function tube(pts, rad, radial, tubular) {
  * Пучок листвы: ~40 карточек с листьями внутри шара. Нормали — от центра шара наружу:
  * так пучок освещается мягко, как один пушистый шар (рисованный стиль).
  */
-function clusterGeometry() {
+export function clusterGeometry() {
   const r = seeded(5), parts = [];
   for (let k = 0; k < 40; k++) {
     const p = new THREE.PlaneGeometry(1.15, 1.15);
@@ -300,7 +300,7 @@ function clusterGeometry() {
   return g;
 }
 
-function foliageMaterial(map, time, sunView) {
+export function foliageMaterial(map, time, sunView) {
   const mat = new THREE.MeshLambertMaterial({ map, alphaTest: 0.5, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = time;
