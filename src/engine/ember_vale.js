@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { makePolygon, pushOutOfBox } from '../core/collision.js';
+import { loadValeStyle } from './vale_style.js';
 
 const DIR = 'assets/ember_vale/';
 const HEAD = 1.85;      // сколько нужно места над полом, м
@@ -54,9 +55,20 @@ function installHeightFog(f) {
  *            cameraGround(x,z), shadowFocus, light(), update(dt, ctx), ownsSun }
  * }
  */
-export async function buildEmberVale(renderer, bust = (u) => u, quality = {}) {
+export async function buildEmberVale(renderer, bust = (u) => u, quality = {}, ours = null) {
   const url = (f) => bust(DIR + f);
   const level = await (await fetch(url('ember_vale_level.json'))).json();
+  // стиль нашего мира (текстуры, ветер, свет); ?valeraw — как в выгрузке
+  const raw = new URLSearchParams(location.search).has('valeraw');
+  if (!raw && ours) {
+    // свет как у нас: тёплое солнце, наша подсветка неба/земли, туман теплее (как наша дымка у земли)
+    const L = ours.lighting ?? {};
+    level.sun.color = L.sun ?? level.sun.color;
+    level.sun.intensity = ours.valeSunIntensity ?? 3.9;
+    level.ambient.bounce = { ...level.ambient.bounce, sky: L.sky ?? level.ambient.bounce.sky, ground: L.ground ?? level.ambient.bounce.ground };
+    const fc = new THREE.Color(level.fog.color).lerp(new THREE.Color(ours.sky?.haze?.color ?? '#e8c98c'), 0.3);
+    level.fog.color = '#' + fc.getHexString();
+  }
   installHeightFog(level.fog);
   const loader = new GLTFLoader();
   const glb = (f) => loader.loadAsync(url(f));
@@ -96,6 +108,12 @@ export async function buildEmberVale(renderer, bust = (u) => u, quality = {}) {
     fetch(url('game_collision.json')).then((r) => r.json()),
   ]);
   const caveBuf = await fetch(url(col.cave.file)).then((r) => r.arrayBuffer());
+  const style = raw || !ours ? null : await loadValeStyle(renderer, bust);
+  const styled = new Set();
+  const paint = (m, opts) => {
+    if (!style || styled.has(m) || m.userData?.engine_hint === 'water' || m.userData?.engine_hint === 'waterfall') return;
+    styled.add(m); style.painted(m, opts);
+  };
 
   // ---------------------------------------------------------------- рельеф
   const tmesh = {};
@@ -112,6 +130,7 @@ export async function buildEmberVale(renderer, bust = (u) => u, quality = {}) {
       m.geometry.translate(-t.center[0], -cy, -t.center[1]);
       m.receiveShadow = true; m.castShadow = l < 2;
       if (m.material.map) m.material.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      if (style && !styled.has(m.material)) { styled.add(m.material); style.terrain(m.material); }
       lod.addLevel(m, l === 0 ? 0 : l === 1 ? (ls[0] === 1 ? 0 : d1) : d2);
     }
     lod.position.set(t.center[0], cy, t.center[1]);
@@ -126,6 +145,7 @@ export async function buildEmberVale(renderer, bust = (u) => u, quality = {}) {
       const hint = o.material.userData?.engine_hint;
       if (hint === 'water') { o.material.envMapIntensity = 1.2; o.material.depthWrite = false; o.castShadow = false; }
       if (hint === 'waterfall') { o.material.depthWrite = false; o.castShadow = false; }
+      paint(o.material, { rockTex: g === cave.scene ? 'rock' : 'stone', leaf: false });   // постройки: без рисунка листвы
     });
     scene.add(g);
   }
@@ -139,7 +159,7 @@ export async function buildEmberVale(renderer, bust = (u) => u, quality = {}) {
   const parts = {};
   for (const node of kitsG.scene.children) {
     const p = [];
-    node.traverse((o) => { if (o.isMesh) p.push({ geometry: o.geometry, material: o.material }); });
+    node.traverse((o) => { if (o.isMesh) { p.push({ geometry: o.geometry, material: o.material }); paint(o.material, { rockTex: 'stone', wind: true }); } });
     parts[node.name] = p;
   }
   const F = new Float32Array(instBuf), CH = level.instances.chunk, kits = [];
@@ -409,13 +429,16 @@ export async function buildEmberVale(renderer, bust = (u) => u, quality = {}) {
     const k = level.ambient.cave_factor + (1 - level.ambient.cave_factor) * outdoor;
     scene.environmentIntensity = ENV * k; sun.intensity = level.sun.intensity * outdoor; bounce.intensity = BO.intensity * k;
     for (const f of floating) f.o.position.y = f.y + Math.sin(t * 0.7 + f.ph) * 0.35;
+    style?.update(dt);
   }
 
   return {
     scene, sun, spawn, markers,
     exposure: level.tone_mapping.exposure,
+    ourLook: !!style,          // свет и обработка кадра — как в нашем мире
     sunDirection: level.sun.direction_to_sun,
-    bloom: { strength: 0.28, radius: 0.4, threshold: 1.6, resolution: 0.5 },
+    // свечение: как в выгрузке; в нашем стиле — наше, но с порогом выше (белый камень на солнце не светится)
+    bloom: style ? { strength: 0.42, radius: 0.55, threshold: 1.08, resolution: 0.35 } : { strength: 0.28, radius: 0.4, threshold: 1.6, resolution: 0.5 },
     world: {
       boxes, groundHeight, cameraClip, cameraGround, ownsSun: true, portals, arrivals,
       shadowFocus: () => null,

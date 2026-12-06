@@ -39,14 +39,15 @@ async function start() {
   const level = await (await fetch(bust('data/level.json'))).json();
   const renderer = createRenderer(document.body, quality);
   // ?vale — Долина Тлеющего Света (отдельная локация, assets/ember_vale); иначе — наш мир из data/level.json
-  const vale = new URLSearchParams(location.search).has('vale') ? await buildEmberVale(renderer, bust, quality) : null;
+  const vale = new URLSearchParams(location.search).has('vale') ? await buildEmberVale(renderer, bust, quality, level) : null;
   let scene, sun, floor = null, objects = null, zonesReady, spawn = level.spawn ?? [0, 0, 0];
   const L = level.lighting ?? {};
   if (vale) {
     ({ scene, sun, spawn } = vale);
     zonesReady = Promise.resolve(vale.world);
-    renderer.toneMapping = THREE.AgXToneMapping;
-    renderer.toneMappingExposure = vale.exposure;
+    // в нашем стиле — наша «киношная» цветокоррекция (ACES); как в выгрузке (?valeraw) — AgX
+    renderer.toneMapping = vale.ourLook ? THREE.ACESFilmicToneMapping : THREE.AgXToneMapping;
+    renderer.toneMappingExposure = vale.ourLook ? (L.exposure ?? 1.2) * 0.88 : vale.exposure;
   } else {
     ({ scene, sun, floor, objects } = createScene(level, CONFIG, quality));
     zonesReady = buildZones(scene, level.zones, makeBox, bust, renderer); // локации на полигоне
@@ -95,7 +96,8 @@ async function start() {
   const target = new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z);
   rig.snapTo(target);
   const post = vale
-    ? createPost(renderer, scene, rig.camera, quality.bloom ? vale.bloom : null, null)
+    ? createPost(renderer, scene, rig.camera, quality.bloom ? vale.bloom : null,
+      vale.ourLook && quality.shadowMap > 512 ? CONFIG.graphics.grade : null)
     : createPost(renderer, scene, rig.camera, quality.bloom ? CONFIG.graphics.bloom : null,
       quality.shadowMap > 512 ? CONFIG.graphics.grade : null);
 
